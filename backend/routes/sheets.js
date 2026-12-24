@@ -28,6 +28,9 @@ const withSheet = (allowed) => async (req, res, next) => {
   }
 };
 
+// The owner can change goals only while the sheet is in one of these states.
+const EDITABLE = ['draft', 'returned'];
+
 // Changes the sheet only if it is still in the expected state. Returns null if someone else got there first.
 const moveSheet = (id, from, changes) =>
   GoalSheet.findOneAndUpdate({ _id: id, ...from }, changes, { new: true });
@@ -99,7 +102,9 @@ router.get('/:id', protect, withSheet(canReadSheet), async (req, res) => {
 router.post('/save', protect, async (req, res) => {
   try {
     const { sheetId, cycleId, goals, submit } = req.body;
-    if (!cycleId) return res.status(400).json({ message: 'cycleId is required' });
+    if (!isId(cycleId)) return res.status(400).json({ message: 'cycleId is required' });
+    if (sheetId && !isId(sheetId)) return res.status(400).json({ message: 'sheetId is not valid' });
+    if (!Array.isArray(goals)) return res.status(400).json({ message: 'goals must be a list' });
 
     // Find or create sheet
     const sheet =
@@ -107,26 +112,25 @@ router.post('/save', protect, async (req, res) => {
 
     if (sheet.owner_id.toString() !== req.user._id.toString())
       return res.status(403).json({ message: 'Forbidden' });
-    if (sheet.status === 'approved_locked')
-      return res.status(400).json({ message: 'Sheet is locked and cannot be edited' });
+    if (!EDITABLE.includes(sheet.status)) return res.status(409).json(WRONG_STATE);
 
     // Validate on submit
     if (submit) {
-      if (!goals || goals.length === 0 || goals.length > 8)
+      if (goals.length === 0 || goals.length > 8)
         return res.status(400).json({ message: 'Goal count must be between 1 and 8' });
-      const total = goals.reduce((s, g) => s + Number(g.weightage || 0), 0);
+      const total = goals.reduce((s, g) => s + Number(g?.weightage || 0), 0);
       if (Math.abs(total - 100) > 0.01)
         return res.status(400).json({ message: `Total weightage must be 100% (currently ${total}%)` });
-      if (goals.some((g) => Number(g.weightage) < 10))
+      if (goals.some((g) => Number(g?.weightage) < 10))
         return res.status(400).json({ message: 'Each goal must be at least 10%' });
-      if (goals.some((g) => !g.title?.trim()))
+      if (goals.some((g) => !text(g?.title)))
         return res.status(400).json({ message: 'Every goal must have a title' });
     }
 
     // Keep the ids of goals that are already on this sheet, so their check-ins stay linked
     const oldGoals = await Goal.find({ sheet_id: sheet._id });
     const oldById = new Map(oldGoals.map((g) => [String(g._id), g]));
-    const newGoals = (goals ?? []).map((g, i) => {
+    const newGoals = goals.map((g, i) => {
       const old = oldById.get(String(g?._id));
       oldById.delete(String(g?._id));
       return new Goal({
@@ -162,9 +166,12 @@ router.post('/save', protect, async (req, res) => {
     ]);
 
     if (submit) {
-      sheet.status = 'submitted';
-      sheet.submitted_at = new Date();
-      await sheet.save();
+      const submitted = await moveSheet(
+        sheet._id,
+        { status: { $in: EDITABLE } },
+        { status: 'submitted', submitted_at: new Date() }
+      );
+      if (!submitted) return res.status(409).json(WRONG_STATE);
       await logAudit(req.user._id, 'submitted', sheet._id, { goalCount: goals.length });
 
       // Trigger Email Notification to Manager
@@ -193,7 +200,7 @@ router.post('/save', protect, async (req, res) => {
         }
       }
     } else {
-      await logAudit(req.user._id, 'draft_saved', sheet._id, { goalCount: goals?.length ?? 0 });
+      await logAudit(req.user._id, 'draft_saved', sheet._id, { goalCount: goals.length });
     }
 
     res.json({ sheetId: sheet._id });

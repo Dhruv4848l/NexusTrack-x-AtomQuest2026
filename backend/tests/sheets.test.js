@@ -111,3 +111,27 @@ test('draft, submit, return, resubmit, approve with edits', async () => {
   assert.equal(done.status, 'approved_locked');
   assert.equal(String(done.approved_by), String(people.managerA._id));
 });
+
+test('a sheet under review or approved cannot be saved', async () => {
+  for (const status of ['submitted', 'approved_locked', 'completed']) {
+    const { sheet, cycle } = await makeSheet(people.emp1, status);
+    for (const submit of [false, true]) {
+      const res = await call(people.emp1, 'POST', '/sheets/save', {
+        sheetId: sheet._id, cycleId: cycle._id, submit,
+        goals: [{ thrust_area: 'X', title: 'Changed', uom_type: 'numeric_min', target: 1, weightage: 100 }],
+      });
+      assert.equal(res.status, 409);
+    }
+    assert.deepEqual(await goalValues(sheet), [[10, 50], [10, 50]]);
+    assert.equal((await reload(sheet)).status, status);
+  }
+});
+
+test('a save needs valid ids, a list of goals and the owner', async () => {
+  const { sheet, cycle, goals } = await makeSheet(people.emp1);
+  const save = (who, body) => call(who, 'POST', '/sheets/save', { sheetId: sheet._id, cycleId: cycle._id, goals, ...body });
+  for (const body of [{ cycleId: { $ne: null } }, { sheetId: { $ne: null } }, { sheetId: 'nope' }, { goals: undefined }, { goals: 'x' }, { goals: [null], submit: true }, { goals: [{ title: 5, weightage: 100 }], submit: true }])
+    assert.equal((await save(people.emp1, body)).status, 400, JSON.stringify(body));
+  assert.equal((await save(people.emp2, {})).status, 403);
+  assert.deepEqual(await goalValues(sheet), [[10, 50], [10, 50]]);
+});
