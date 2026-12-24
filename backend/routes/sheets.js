@@ -8,8 +8,8 @@ const AuditLog = require('../models/AuditLog');
 const Comment = require('../models/Comment');
 const { protect, requireRole } = require('../middleware/auth');
 const { sendError } = require('../utils/errors');
-const { canReadSheet, loadSheet } = require('../utils/access');
-const { isId } = require('../utils/input');
+const { canReadSheet, canReviewSheet, isOwner, loadSheet } = require('../utils/access');
+const { isId, text } = require('../utils/input');
 const { sendNotification } = require('../utils/notificationService');
 
 const logAudit = (actorId, action, entityId, details = {}) =>
@@ -27,6 +27,12 @@ const withSheet = (allowed) => async (req, res, next) => {
     sendError(res, err);
   }
 };
+
+// Changes the sheet only if it is still in the expected state. Returns null if someone else got there first.
+const moveSheet = (id, from, changes) =>
+  GoalSheet.findOneAndUpdate({ _id: id, ...from }, changes, { new: true });
+const OPEN_REQUEST = { status: 'approved_locked', is_edit_requested: true };
+const WRONG_STATE = { message: 'This sheet has changed. Refresh and try again.' };
 
 // GET /api/sheets — get own sheets (or all for admin/manager)
 router.get('/', protect, async (req, res) => {
@@ -197,14 +203,14 @@ router.post('/save', protect, async (req, res) => {
 });
 
 // POST /api/sheets/:id/approve — manager/admin approves
-router.post('/:id/approve', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/approve', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findByIdAndUpdate(
-      req.params.id,
-      { status: 'approved_locked', approved_at: new Date(), approved_by: req.user._id },
-      { new: true }
+    const sheet = await moveSheet(
+      req.sheet._id,
+      { status: 'submitted' },
+      { status: 'approved_locked', approved_at: new Date(), approved_by: req.user._id }
     );
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
     await logAudit(req.user._id, 'approved_locked', sheet._id, {});
 
     // Trigger Email Notification to Employee
@@ -307,17 +313,17 @@ router.post('/:id/approve-with-edits', protect, requireRole('admin', 'manager'),
 });
 
 // POST /api/sheets/:id/return — manager/admin returns with comment
-router.post('/:id/return', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/return', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const { comment } = req.body;
-    if (!comment || comment.trim().length < 20)
+    const comment = text(req.body.comment);
+    if (!comment || comment.length < 20)
       return res.status(400).json({ message: 'Return comment must be at least 20 characters' });
 
-    const sheet = await GoalSheet.findByIdAndUpdate(req.params.id, { status: 'returned' }, { new: true });
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    const sheet = await moveSheet(req.sheet._id, { status: 'submitted' }, { status: 'returned' });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
 
-    await Comment.create({ type: 'return', manager_id: req.user._id, sheet_id: sheet._id, comment: comment.trim() });
-    await logAudit(req.user._id, 'returned', sheet._id, { comment: comment.trim().slice(0, 80) });
+    await Comment.create({ type: 'return', manager_id: req.user._id, sheet_id: sheet._id, comment });
+    await logAudit(req.user._id, 'returned', sheet._id, { comment: comment.slice(0, 80) });
 
     // Trigger Email Notification to Employee
     try {
@@ -354,10 +360,10 @@ router.post('/:id/return', protect, requireRole('admin', 'manager'), async (req,
 });
 
 // POST /api/sheets/:id/unlock — admin only
-router.post('/:id/unlock', protect, requireRole('admin'), async (req, res) => {
+router.post('/:id/unlock', protect, requireRole('admin'), withSheet(canReadSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findByIdAndUpdate(req.params.id, { status: 'draft' }, { new: true });
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    const sheet = await moveSheet(req.sheet._id, { status: 'approved_locked' }, { status: 'draft', is_edit_requested: false, edit_request_reason: null });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
     await logAudit(req.user._id, 'admin_unlocked', sheet._id, {});
     res.json({ ok: true });
   } catch (err) {
@@ -378,18 +384,16 @@ router.get('/:id/comments', protect, withSheet(canReadSheet), async (req, res) =
 });
 
 // PATCH /api/sheets/:id/request-edit — employee requests edit
-router.patch('/:id/request-edit', protect, async (req, res) => {
+router.patch('/:id/request-edit', protect, withSheet(isOwner), async (req, res) => {
   try {
-    const { reason } = req.body;
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    if (sheet.owner_id.toString() !== req.user._id.toString())
-      return res.status(403).json({ message: 'Only owner can request edit' });
-    
-    sheet.is_edit_requested = true;
-    sheet.edit_request_reason = reason || 'No reason provided';
-    await sheet.save();
-    
+    const reason = text(req.body.reason) || 'No reason provided';
+    const sheet = await moveSheet(
+      req.sheet._id,
+      { status: 'approved_locked', is_edit_requested: { $ne: true } },
+      { is_edit_requested: true, edit_request_reason: reason }
+    );
+    if (!sheet) return res.status(409).json(WRONG_STATE);
+
     await logAudit(req.user._id, 'edit_requested', sheet._id, { reason });
 
     // Trigger Email Notification to Manager
@@ -429,15 +433,12 @@ router.patch('/:id/request-edit', protect, async (req, res) => {
 });
 
 // POST /api/sheets/:id/approve-edit — manager/admin approves edit request
-router.post('/:id/approve-edit', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/approve-edit', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    
-    sheet.status = 'returned'; // Move back to returned so they can edit
-    sheet.is_edit_requested = false;
-    await sheet.save();
-    
+    // Back to returned, so the owner can edit and resubmit
+    const sheet = await moveSheet(req.sheet._id, OPEN_REQUEST, { status: 'returned', is_edit_requested: false, edit_request_reason: null });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
+
     await logAudit(req.user._id, 'edit_request_approved', sheet._id, {});
 
     // Trigger Email Notification to Employee
@@ -471,18 +472,14 @@ router.post('/:id/approve-edit', protect, requireRole('admin', 'manager'), async
 });
 
 // POST /api/sheets/:id/reject-edit — manager/admin rejects edit request (must provide reason)
-router.post('/:id/reject-edit', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/reject-edit', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const { reason } = req.body;
-    if (!reason || reason.trim().length < 10)
+    const reason = text(req.body.reason);
+    if (!reason || reason.length < 10)
       return res.status(400).json({ message: 'A valid reason (at least 10 characters) is required to reject an edit request' });
 
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-
-    sheet.is_edit_requested = false;
-    sheet.edit_request_reason = null;
-    await sheet.save();
+    const sheet = await moveSheet(req.sheet._id, OPEN_REQUEST, { is_edit_requested: false, edit_request_reason: null });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
 
     await logAudit(req.user._id, 'edit_request_rejected', sheet._id, { reason });
 
@@ -499,7 +496,7 @@ router.post('/:id/reject-edit', protect, requireRole('admin', 'manager'), async 
             <p>Your request to edit your goal sheet for <strong>${cycle ? cycle.name : 'Active Cycle'}</strong> has been <strong>rejected</strong> by your manager <strong>${req.user.first_name} ${req.user.last_name}</strong>.</p>
             <div style="background-color: #ffebee; border-left: 4px solid #d32f2f; padding: 15px; margin: 20px 0; border-radius: 4px;">
               <strong>Reason for Rejection:</strong><br/>
-              <p style="margin-top: 5px; font-style: italic; color: #c62828;">"${reason.trim()}"</p>
+              <p style="margin-top: 5px; font-style: italic; color: #c62828;">"${reason}"</p>
             </div>
             <p>Your goal sheet remains locked. If you have further concerns, please reach out to your manager directly.</p>
             <p style="font-size: 12px; color: #777; border-top: 1px solid #eaeaea; padding-top: 15px; margin-top: 30px;">This is a system generated notification. Please do not reply to this email.</p>
