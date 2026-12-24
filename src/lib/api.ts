@@ -32,11 +32,10 @@ export default api;
 export const authApi = {
   login: (email: string, password: string, requestedRole?: string) =>
     api.post<{ token: string; user: AQUser; is_first_login: boolean; activeRole?: string }>("/auth/login", { email, password, requestedRole }),
-  register: (first_name: string, last_name: string, email: string, password: string, department?: string, employee_id?: string, roles?: string[]) =>
-    api.post<{ token: string; user: AQUser }>("/auth/register", { first_name, last_name, email, password, department, employee_id, roles }),
+  demo: () => api.post<{ token: string; user: AQUser; activeRole: string }>("/auth/demo"),
   me: () => api.get<{ user: AQUser }>("/auth/me"),
   updateMe: (data: Partial<AQUser>) => api.patch<{ user: AQUser }>("/auth/me", data),
-  changePassword: (data: any) => api.post("/auth/change-password", data),
+  changePassword: (data: any) => api.post<{ message: string; token: string }>("/auth/change-password", data),
   uploadAvatar: (formData: FormData) => api.post<{ user: any }>("/auth/avatar", formData, {
     headers: { "Content-Type": "multipart/form-data" },
   }),
@@ -48,6 +47,8 @@ export const authApi = {
 export const usersApi = {
   list: () => api.get<AQUser[]>("/users"),
   get: (id: string) => api.get<AQUser>(`/users/${id}`),
+  create: (data: { first_name: string; last_name: string; email: string; password: string; department?: string; employee_id?: string; roles?: string[] }) =>
+    api.post<AQUser>("/users", data),
   update: (id: string, data: Partial<AQUser>) => api.patch<AQUser>(`/users/${id}`, data),
   setRoles: (id: string, roles: string[]) => api.patch<AQUser>(`/users/${id}/roles`, { roles }),
   myTeam: () => api.get<AQUser[]>("/users/team/my"),

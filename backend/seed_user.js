@@ -1,25 +1,25 @@
 const mongoose = require('mongoose');
 const User = require('./models/User');
 const dotenv = require('dotenv');
-const jwt = require('jsonwebtoken');
+const { requireEnv, requirePassword } = require('./utils/scriptEnv');
 
 dotenv.config();
 
-const signToken = (id) =>
-  jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
+const email = requireEnv('SEED_USER_EMAIL').toLowerCase();
+const password = requirePassword('SEED_USER_PASSWORD');
 
 mongoose.connect(process.env.MONGODB_URI)
   .then(async () => {
     console.log('MongoDB connected.');
     
     // Check if test user exists
-    let user = await User.findOne({ email: 'test_upload@example.com' });
+    let user = await User.findOne({ email });
     if (!user) {
       user = await User.create({
         first_name: 'Test',
         last_name: 'User',
-        email: 'test_upload@example.com',
-        password: 'Password123!',
+        email,
+        password,
         roles: ['employee', 'admin'],
         is_first_login: false
       });
@@ -27,11 +27,6 @@ mongoose.connect(process.env.MONGODB_URI)
     } else {
       console.log('Test user already exists.');
     }
-    
-    const token = signToken(user._id);
-    console.log('--- TEST TOKEN ---');
-    console.log(token);
-    console.log('------------------');
     
     process.exit(0);
   })

@@ -3,6 +3,7 @@ const router = express.Router();
 const Cycle = require('../models/Cycle');
 const AuditLog = require('../models/AuditLog');
 const { protect, requireRole } = require('../middleware/auth');
+const { sendError } = require('../utils/errors');
 
 const logAudit = (actorId, action, entityId, details = {}) =>
   AuditLog.create({ actor_id: actorId, entity: 'cycle', entity_id: entityId?.toString(), action, details });
@@ -13,7 +14,7 @@ router.get('/', protect, async (req, res) => {
     const cycles = await Cycle.find().sort({ createdAt: -1 });
     res.json(cycles);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -23,7 +24,7 @@ router.get('/active', protect, async (req, res) => {
     const cycle = await Cycle.findOne({ is_active: true });
     res.json(cycle || null);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 

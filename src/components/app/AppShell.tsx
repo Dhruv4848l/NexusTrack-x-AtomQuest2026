@@ -300,7 +300,8 @@ function ForcePasswordChangeModal({ user, onComplete }: { user: any, onComplete:
 
     setBusy(true);
     try {
-      await authApi.changePassword({ currentPassword: currentPass, newPassword: newPass, repeatPassword: repeatPass });
+      const { data } = await authApi.changePassword({ currentPassword: currentPass, newPassword: newPass, repeatPassword: repeatPass });
+      localStorage.setItem("aq_token", data.token); // the old token stopped working
       toast.success("Password updated successfully!");
       onComplete();
     } catch (err: any) {

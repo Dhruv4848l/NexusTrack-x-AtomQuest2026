@@ -24,7 +24,7 @@ classDiagram
         +ObjectId manager_id
         +String[] roles
         +Boolean is_first_login
-        +String otp_code
+        +String otp_hash
         +Date otp_expires
         +String personal_email
         +full_name() String

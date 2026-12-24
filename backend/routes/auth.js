@@ -1,9 +1,12 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { protect } = require('../middleware/auth');
+const { sendError } = require('../utils/errors');
 const { validatePassword } = require('../utils/validation');
+const { text } = require('../utils/input');
+const { signToken } = require('../utils/token');
+const { sendEmail } = require('../utils/notificationService');
 const crypto = require('crypto');
 const multer = require('multer');
 const path = require('path');
@@ -11,45 +14,16 @@ const fs = require('fs');
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 
-const signToken = (id) =>
-  jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRES_IN || '7d' });
-
-// POST /api/auth/register
-router.post('/register', async (req, res) => {
-  try {
-    const { first_name, last_name, email, password, department, employee_id, roles } = req.body;
-    if (!first_name || !last_name || !email || !password)
-      return res.status(400).json({ message: 'first_name, last_name, email, and password are required' });
-
-    if (!validatePassword(password)) {
-      return res.status(400).json({ message: 'Password does not meet complexity requirements' });
-    }
-
-    const existing = await User.findOne({ email });
-    if (existing) return res.status(409).json({ message: 'Email already registered' });
-
-    const user = await User.create({ 
-      first_name, 
-      last_name, 
-      email, 
-      password, 
-      department: department || null,
-      employee_id: employee_id || null,
-      roles: roles || ['employee'],
-      is_first_login: true // New users must change password
-    });
-    const token = signToken(user._id);
-    res.status(201).json({ token, user });
-  } catch (err) {
-    res.status(500).json({ message: err.message });
-  }
-});
+// Ends every session of the user. The database does the counting, so two changes at once never share a version.
+const endSessions = (userId) =>
+  User.findByIdAndUpdate(userId, { $inc: { token_version: 1 } }, { new: true });
 
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password, requestedRole } = req.body;
-    if (!email || !password)
+    const email = text(req.body.email);
+    const { password, requestedRole } = req.body;
+    if (!email || typeof password !== 'string' || !password)
       return res.status(400).json({ message: 'Email and password are required' });
 
     const user = await User.findOne({ email }).select('+password');
@@ -67,11 +41,26 @@ router.post('/login', async (req, res) => {
       activeRole = priority.find(r => user.roles.includes(r)) || user.roles[0];
     }
 
-    const token = signToken(user._id);
+    const token = signToken(user);
     const userData = user.toJSON();
     res.json({ token, user: userData, is_first_login: user.is_first_login, activeRole });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
+  }
+});
+
+// POST /api/auth/demo: signs in one preset employee account, only when DEMO_USER_EMAIL is set
+router.post('/demo', async (_req, res) => {
+  try {
+    const email = process.env.DEMO_USER_EMAIL;
+    const user = email ? await User.findOne({ email }) : null;
+    // A first-login account would ask the visitor for a password they do not have
+    if (!user || user.roles.length !== 1 || user.roles[0] !== 'employee' || user.is_first_login)
+      return res.status(404).json({ message: 'Demo is not available' });
+    res.json({ token: signToken(user), user, activeRole: 'employee' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Demo is not available' });
   }
 });
 
@@ -79,7 +68,9 @@ router.post('/login', async (req, res) => {
 router.post('/change-password', protect, async (req, res) => {
   try {
     const { currentPassword, newPassword, repeatPassword } = req.body;
-    
+    if (typeof currentPassword !== 'string' || typeof newPassword !== 'string')
+      return res.status(400).json({ message: 'Current and new password are required' });
+
     if (newPassword !== repeatPassword)
       return res.status(400).json({ message: 'New passwords do not match' });
 
@@ -92,61 +83,101 @@ router.post('/change-password', protect, async (req, res) => {
 
     user.password = newPassword;
     user.is_first_login = false;
+    user.otp_hash = null; // a reset code sent earlier must not undo this change
+    user.otp_expires = null;
+    const current = await endSessions(user._id);
     await user.save();
 
-    res.json({ message: 'Password updated successfully' });
+    res.json({ message: 'Password updated successfully', token: signToken(current) });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
+const OTP_TTL_MS = 10 * 60 * 1000;
+const OTP_COOLDOWN_MS = 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_SENT = { message: 'If that account exists, a reset code has been sent.' };
+const hashOtp = (userId, otp) =>
+  crypto.createHmac('sha256', process.env.JWT_SECRET).update(`${userId}:${otp}`).digest('hex');
+
+// Off until email can be delivered: without it nobody would receive the code.
+const resetEnabled = (_req, res, next) =>
+  process.env.PASSWORD_RESET_ENABLED === 'true'
+    ? next()
+    : res.status(503).json({ message: 'Password reset is not available. Please contact your administrator.' });
+
 // POST /api/auth/forgot-password/request
-router.post('/forgot-password/request', async (req, res) => {
+router.post('/forgot-password/request', resetEnabled, async (req, res) => {
   try {
-    const { identifier } = req.body; // email or phone
-    const user = await User.findOne({ $or: [{ email: identifier }, { phone_number: identifier }] });
-    
-    if (!user) return res.status(404).json({ message: 'User not found' });
+    const identifier = text(req.body.identifier);
+    if (!identifier) return res.status(400).json({ message: 'Email or phone is required' });
 
-    const otp = Math.floor(100000 + Math.random() * 900000).toString();
-    user.otp_code = otp;
-    user.otp_expires = Date.now() + 10 * 60 * 1000; // 10 mins
-    await user.save();
-
-    console.log(`[OTP DEBUG] Sent to ${identifier}: ${otp}`);
-    res.json({ message: 'OTP sent successfully' });
+    const now = Date.now();
+    const otp = crypto.randomInt(100000, 1000000).toString();
+    const account = await User.findOne({ $or: [{ email: identifier }, { phone_number: identifier }] });
+    // Claim the cooldown in one step, so two requests together send only one code
+    const user = account && (await User.findOneAndUpdate(
+      { _id: account._id, $or: [{ otp_sent_at: null }, { otp_sent_at: { $lt: new Date(now - OTP_COOLDOWN_MS) } }] },
+      { otp_hash: hashOtp(account._id, otp), otp_expires: now + OTP_TTL_MS, otp_attempts: 0, otp_sent_at: now }
+    ));
+    if (user) {
+      sendEmail({
+        to: user.email,
+        subject: 'Your NexusTrack reset code',
+        html: `<p>Your reset code is <strong>${otp}</strong>. It expires in 10 minutes.</p>`,
+      }).catch((err) => console.error('[Reset email failed]', err.message));
+    }
+    res.json(OTP_SENT);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error(err);
+    res.status(500).json({ message: 'Could not process the request' });
   }
 });
 
 // POST /api/auth/forgot-password/verify
-router.post('/forgot-password/verify', async (req, res) => {
+router.post('/forgot-password/verify', resetEnabled, async (req, res) => {
   try {
-    const { identifier, otp, newPassword, repeatPassword } = req.body;
-    
-    const user = await User.findOne({ 
-      $or: [{ email: identifier }, { phone_number: identifier }],
-      otp_code: otp,
-      otp_expires: { $gt: Date.now() }
-    });
-
-    if (!user) return res.status(400).json({ message: 'Invalid or expired OTP' });
-
-    if (newPassword !== repeatPassword)
+    const identifier = text(req.body.identifier);
+    const otp = text(req.body.otp);
+    const { newPassword, repeatPassword } = req.body;
+    if (!identifier || !otp || !/^\d{6}$/.test(otp))
+      return res.status(400).json({ message: 'Invalid or expired code' });
+    if (typeof newPassword !== 'string' || newPassword !== repeatPassword)
       return res.status(400).json({ message: 'Passwords do not match' });
-
     if (!validatePassword(newPassword))
       return res.status(400).json({ message: 'Password complexity requirements not met' });
 
-    user.password = newPassword;
-    user.otp_code = null;
-    user.otp_expires = null;
-    await user.save();
+    // Count the attempt before comparing, so parallel guesses cannot skip the limit.
+    const user = await User.findOneAndUpdate(
+      {
+        $or: [{ email: identifier }, { phone_number: identifier }],
+        otp_expires: { $gt: new Date() },
+        otp_attempts: { $lt: OTP_MAX_ATTEMPTS },
+      },
+      { $inc: { otp_attempts: 1 } },
+      { new: true }
+    ).select('+otp_hash');
 
+    const expected = user?.otp_hash ? Buffer.from(user.otp_hash) : null;
+    const actual = user ? Buffer.from(hashOtp(user._id, otp)) : null;
+    if (!expected || expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual))
+      return res.status(400).json({ message: 'Invalid or expired code' });
+
+    // Use the code up before changing anything, so it works for one request only
+    const claimed = await User.findOneAndUpdate(
+      { _id: user._id, otp_hash: user.otp_hash },
+      { otp_hash: null, otp_expires: null }
+    );
+    if (!claimed) return res.status(400).json({ message: 'Invalid or expired code' });
+
+    await endSessions(user._id);
+    user.password = newPassword;
+    await user.save();
     res.json({ message: 'Password reset successfully' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    console.error(err);
+    res.status(500).json({ message: 'Could not process the request' });
   }
 });
 
@@ -193,7 +224,7 @@ router.post('/avatar', protect, upload.single('avatar'), async (req, res) => {
     
     res.json({ user });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -209,10 +240,10 @@ router.patch('/me', protect, async (req, res) => {
     if (profile_image !== undefined) updates.profile_image = profile_image;
     if (personal_email !== undefined) updates.personal_email = personal_email || null;
 
-    const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true });
+    const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true, runValidators: true });
     res.json({ user });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 

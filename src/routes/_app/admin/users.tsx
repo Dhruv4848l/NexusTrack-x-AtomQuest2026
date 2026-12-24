@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { usersApi, authApi } from "@/lib/api";
+import { usersApi } from "@/lib/api";
 import { PageHeader, NeuCard } from "@/components/app/ui";
 import { toast } from "sonner";
 import { useState, useMemo } from "react";
@@ -270,7 +270,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
     e.preventDefault();
     setBusy(true);
     try {
-      await authApi.register(form.first_name, form.last_name, form.email, form.password, form.department, form.employee_id);
+      await usersApi.create(form);
       toast.success("User created successfully");
       onCreated();
     } catch (err: any) {

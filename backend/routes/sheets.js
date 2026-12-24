@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const mongoose = require('mongoose');
 const GoalSheet = require('../models/GoalSheet');
 const Goal = require('../models/Goal');
 const User = require('../models/User');
@@ -8,20 +7,44 @@ const Cycle = require('../models/Cycle');
 const AuditLog = require('../models/AuditLog');
 const Comment = require('../models/Comment');
 const { protect, requireRole } = require('../middleware/auth');
+const { sendError } = require('../utils/errors');
+const { canReadSheet, canReviewSheet, isOwner, loadSheet } = require('../utils/access');
+const { isId, text } = require('../utils/input');
 const { sendNotification } = require('../utils/notificationService');
 
 const logAudit = (actorId, action, entityId, details = {}) =>
   AuditLog.create({ actor_id: actorId, entity: 'goal_sheet', entity_id: entityId?.toString(), action, details });
+
+// Loads the sheet into req.sheet, or stops with 404/403.
+const withSheet = (allowed) => async (req, res, next) => {
+  try {
+    const sheet = await loadSheet(req.params.id);
+    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    if (!(await allowed(req.user, sheet))) return res.status(403).json({ message: 'Forbidden' });
+    req.sheet = sheet;
+    next();
+  } catch (err) {
+    sendError(res, err);
+  }
+};
+
+// The owner can change goals only while the sheet is in one of these states.
+const EDITABLE = ['draft', 'returned'];
+
+// Changes the sheet only if it is still in the expected state. Returns null if someone else got there first.
+const moveSheet = (id, from, changes) =>
+  GoalSheet.findOneAndUpdate({ _id: id, ...from }, changes, { new: true });
+const OPEN_REQUEST = { status: 'approved_locked', is_edit_requested: true };
+const WRONG_STATE = { message: 'This sheet has changed. Refresh and try again.' };
 
 // GET /api/sheets — get own sheets (or all for admin/manager)
 router.get('/', protect, async (req, res) => {
   try {
     const isAdmin = req.user.roles.includes('admin');
     const isManager = req.user.roles.includes('manager');
-    const isDBA = req.user.roles.includes('database_admin');
 
     let filter = {};
-    if (isAdmin || isDBA) {
+    if (isAdmin) {
       filter = {}; // Admins see everything
     } else if (isManager) {
       // Managers see their own sheets + sheets of their team
@@ -37,9 +60,10 @@ router.get('/', protect, async (req, res) => {
       .populate('cycle_id', 'name is_active')
       .populate('approved_by', 'first_name last_name')
       .sort({ createdAt: -1 });
-    res.json(sheets);
+    // Sheets of deleted users have no owner to show, and the screens cannot render them.
+    res.json(sheets.filter((s) => s.owner_id));
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -47,33 +71,29 @@ router.get('/', protect, async (req, res) => {
 router.get('/my', protect, async (req, res) => {
   try {
     const { cycleId } = req.query;
-    if (!cycleId) return res.status(400).json({ message: 'cycleId query param required' });
+    if (!isId(cycleId)) return res.status(400).json({ message: 'cycleId query param required' });
     const sheet = await GoalSheet.findOne({ owner_id: req.user._id, cycle_id: cycleId })
       .populate('cycle_id', 'name is_active phase1_open phase1_close q1_open q1_close q2_open q2_close q3_open q3_close q4_open q4_close')
       .populate('approved_by', 'first_name last_name');
     res.json(sheet || null);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // GET /api/sheets/:id — get single sheet with goals
-router.get('/:id', protect, async (req, res) => {
+router.get('/:id', protect, withSheet(canReadSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findById(req.params.id)
-      .populate('owner_id', 'first_name last_name email department manager_id')
-      .populate('cycle_id', 'name is_active phase1_open phase1_close q1_open q1_close q2_open q2_close q3_open q3_close q4_open q4_close')
-      .populate('approved_by', 'first_name last_name');
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    // Only owner, manager, or admin can view
-    const isOwner = sheet.owner_id._id.toString() === req.user._id.toString();
-    const isPrivileged = req.user.roles.some((r) => ['admin', 'manager'].includes(r));
-    if (!isOwner && !isPrivileged) return res.status(403).json({ message: 'Forbidden' });
+    const sheet = await req.sheet.populate([
+      { path: 'owner_id', select: 'first_name last_name email department manager_id' },
+      { path: 'cycle_id', select: 'name is_active phase1_open phase1_close q1_open q1_close q2_open q2_close q3_open q3_close q4_open q4_close' },
+      { path: 'approved_by', select: 'first_name last_name' },
+    ]);
 
     const goals = await Goal.find({ sheet_id: sheet._id }).sort({ position: 1 });
     res.json({ sheet, goals });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -81,57 +101,76 @@ router.get('/:id', protect, async (req, res) => {
 router.post('/save', protect, async (req, res) => {
   try {
     const { sheetId, cycleId, goals, submit } = req.body;
-    if (!cycleId) return res.status(400).json({ message: 'cycleId is required' });
+    if (!isId(cycleId)) return res.status(400).json({ message: 'cycleId is required' });
+    if (sheetId && !isId(sheetId)) return res.status(400).json({ message: 'sheetId is not valid' });
+    if (!Array.isArray(goals)) return res.status(400).json({ message: 'goals must be a list' });
 
     // Find or create sheet
-    let sheet = sheetId
-      ? await GoalSheet.findById(sheetId)
-      : await GoalSheet.findOne({ owner_id: req.user._id, cycle_id: cycleId });
-
-    if (!sheet) {
-      sheet = await GoalSheet.create({ owner_id: req.user._id, cycle_id: cycleId, status: 'draft' });
-    }
+    const sheet =
+      (sheetId && (await GoalSheet.findById(sheetId))) || (await GoalSheet.findOrCreate(req.user._id, cycleId));
 
     if (sheet.owner_id.toString() !== req.user._id.toString())
       return res.status(403).json({ message: 'Forbidden' });
-    if (sheet.status === 'approved_locked')
-      return res.status(400).json({ message: 'Sheet is locked and cannot be edited' });
+    if (!EDITABLE.includes(sheet.status)) return res.status(409).json(WRONG_STATE);
 
     // Validate on submit
     if (submit) {
-      if (!goals || goals.length === 0 || goals.length > 8)
+      if (goals.length === 0 || goals.length > 8)
         return res.status(400).json({ message: 'Goal count must be between 1 and 8' });
-      const total = goals.reduce((s, g) => s + Number(g.weightage || 0), 0);
+      const total = goals.reduce((s, g) => s + Number(g?.weightage || 0), 0);
       if (Math.abs(total - 100) > 0.01)
         return res.status(400).json({ message: `Total weightage must be 100% (currently ${total}%)` });
-      if (goals.some((g) => Number(g.weightage) < 10))
+      if (goals.some((g) => Number(g?.weightage) < 10))
         return res.status(400).json({ message: 'Each goal must be at least 10%' });
-      if (goals.some((g) => !g.title?.trim()))
+      if (goals.some((g) => !text(g?.title)))
         return res.status(400).json({ message: 'Every goal must have a title' });
     }
 
-    // Delete old goals and re-insert
-    await Goal.deleteMany({ sheet_id: sheet._id });
-    if (goals && goals.length > 0) {
-      const rows = goals.map((g, i) => ({
+    // Keep the ids of goals that are already on this sheet, so their check-ins stay linked
+    const oldGoals = await Goal.find({ sheet_id: sheet._id });
+    const oldById = new Map(oldGoals.map((g) => [String(g._id), g]));
+    const newGoals = goals.map((g, i) => {
+      const old = oldById.get(String(g?._id));
+      oldById.delete(String(g?._id));
+      return new Goal({
+        ...(old && { _id: old._id }),
         sheet_id: sheet._id,
-        thrust_area: g.thrust_area,
-        title: g.title,
-        description: g.description ?? null,
-        uom_type: g.uom_type,
-        target: g.target ?? null,
-        target_date: g.target_date ?? null,
-        weightage: g.weightage,
+        thrust_area: g?.thrust_area,
+        title: g?.title,
+        description: g?.description ?? null,
+        uom_type: g?.uom_type,
+        target: g?.target ?? null,
+        target_date: g?.target_date ?? null,
+        weightage: g?.weightage,
         position: i,
-        shared_parent_id: g.shared_parent_id ?? null,
-      }));
-      await Goal.insertMany(rows);
+        shared_parent_id: old?.shared_parent_id ?? null,
+      });
+    });
+
+    // Check every goal before writing, so a bad one never costs the user the saved ones
+    for (const [i, goal] of newGoals.entries()) {
+      const invalid = goal.validateSync();
+      if (invalid) {
+        const reasons = Object.values(invalid.errors).map((e) => e.message).join(' ');
+        return res.status(400).json({ message: `Goal ${i + 1}: ${reasons}` });
+      }
     }
+    await Goal.bulkWrite([
+      ...newGoals.map((goal) => {
+        const { _id, ...fields } = goal.toObject();
+        return { updateOne: { filter: { _id }, update: { $set: fields }, upsert: true } };
+      }),
+      // Whatever is left in oldById was removed by the user
+      { deleteMany: { filter: { _id: { $in: [...oldById.values()].map((g) => g._id) } } } },
+    ]);
 
     if (submit) {
-      sheet.status = 'submitted';
-      sheet.submitted_at = new Date();
-      await sheet.save();
+      const submitted = await moveSheet(
+        sheet._id,
+        { status: { $in: EDITABLE } },
+        { status: 'submitted', submitted_at: new Date() }
+      );
+      if (!submitted) return res.status(409).json(WRONG_STATE);
       await logAudit(req.user._id, 'submitted', sheet._id, { goalCount: goals.length });
 
       // Trigger Email Notification to Manager
@@ -160,24 +199,24 @@ router.post('/save', protect, async (req, res) => {
         }
       }
     } else {
-      await logAudit(req.user._id, 'draft_saved', sheet._id, { goalCount: goals?.length ?? 0 });
+      await logAudit(req.user._id, 'draft_saved', sheet._id, { goalCount: goals.length });
     }
 
     res.json({ sheetId: sheet._id });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // POST /api/sheets/:id/approve — manager/admin approves
-router.post('/:id/approve', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/approve', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findByIdAndUpdate(
-      req.params.id,
-      { status: 'approved_locked', approved_at: new Date(), approved_by: req.user._id },
-      { new: true }
+    const sheet = await moveSheet(
+      req.sheet._id,
+      { status: 'submitted' },
+      { status: 'approved_locked', approved_at: new Date(), approved_by: req.user._id }
     );
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
     await logAudit(req.user._id, 'approved_locked', sheet._id, {});
 
     // Trigger Email Notification to Employee
@@ -206,46 +245,40 @@ router.post('/:id/approve', protect, requireRole('admin', 'manager'), async (req
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // POST /api/sheets/:id/approve-with-edits — manager edits goals inline then locks
-router.post('/:id/approve-with-edits', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/approve-with-edits', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    if (sheet.status !== 'submitted')
-      return res.status(400).json({ message: 'Only submitted sheets can be approved with edits' });
-
     const { edits } = req.body; // Array of { goalId, target?, target_date?, weightage? }
-    if (!edits || !Array.isArray(edits))
-      return res.status(400).json({ message: 'edits array is required' });
+    if (!Array.isArray(edits)) return res.status(400).json({ message: 'edits array is required' });
+    if (req.sheet.status !== 'submitted') return res.status(409).json(WRONG_STATE);
 
-    // Apply each edit
+    // Check everything in memory first. Nothing is written until the whole set is valid.
+    const goals = await Goal.find({ sheet_id: req.sheet._id });
+    const byId = new Map(goals.map((g) => [String(g._id), g]));
     for (const e of edits) {
-      const update = {};
-      if (e.target !== undefined) update.target = e.target;
-      if (e.target_date !== undefined) update.target_date = e.target_date;
-      if (e.weightage !== undefined) update.weightage = e.weightage;
-      if (Object.keys(update).length > 0) {
-        await Goal.findByIdAndUpdate(e.goalId, update);
-      }
+      const goal = byId.get(String(e?.goalId));
+      if (!goal) return res.status(400).json({ message: 'An edited goal does not belong to this sheet' });
+      if (e.target !== undefined) goal.target = e.target;
+      if (e.target_date !== undefined) goal.target_date = e.target_date;
+      if (e.weightage !== undefined) goal.weightage = e.weightage;
+      const invalid = goal.validateSync();
+      if (invalid) return res.status(400).json({ message: invalid.message });
     }
-
-    // Validate totals after edits
-    const goals = await Goal.find({ sheet_id: sheet._id });
-    const total = goals.reduce((s, g) => s + Number(g.weightage), 0);
+    const total = goals.reduce((sum, g) => sum + Number(g.weightage), 0);
     if (Math.abs(total - 100) > 0.01)
       return res.status(400).json({ message: `Total weightage must be 100% after edits (currently ${total}%)` });
-    if (goals.some(g => Number(g.weightage) < 10))
-      return res.status(400).json({ message: 'Each goal must be at least 10%' });
 
-    // Lock the sheet
-    sheet.status = 'approved_locked';
-    sheet.approved_at = new Date();
-    sheet.approved_by = req.user._id;
-    await sheet.save();
+    const sheet = await moveSheet(
+      req.sheet._id,
+      { status: 'submitted' },
+      { status: 'approved_locked', approved_at: new Date(), approved_by: req.user._id }
+    );
+    if (!sheet) return res.status(409).json(WRONG_STATE);
+    await Promise.all(goals.filter((g) => g.isModified()).map((g) => g.save()));
 
     await logAudit(req.user._id, 'approved_with_edits', sheet._id, { editCount: edits.length });
 
@@ -275,22 +308,22 @@ router.post('/:id/approve-with-edits', protect, requireRole('admin', 'manager'),
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // POST /api/sheets/:id/return — manager/admin returns with comment
-router.post('/:id/return', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/return', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const { comment } = req.body;
-    if (!comment || comment.trim().length < 20)
+    const comment = text(req.body.comment);
+    if (!comment || comment.length < 20)
       return res.status(400).json({ message: 'Return comment must be at least 20 characters' });
 
-    const sheet = await GoalSheet.findByIdAndUpdate(req.params.id, { status: 'returned' }, { new: true });
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    const sheet = await moveSheet(req.sheet._id, { status: 'submitted' }, { status: 'returned' });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
 
-    await Comment.create({ type: 'return', manager_id: req.user._id, sheet_id: sheet._id, comment: comment.trim() });
-    await logAudit(req.user._id, 'returned', sheet._id, { comment: comment.trim().slice(0, 80) });
+    await Comment.create({ type: 'return', manager_id: req.user._id, sheet_id: sheet._id, comment });
+    await logAudit(req.user._id, 'returned', sheet._id, { comment: comment.slice(0, 80) });
 
     // Trigger Email Notification to Employee
     try {
@@ -322,47 +355,45 @@ router.post('/:id/return', protect, requireRole('admin', 'manager'), async (req,
 
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // POST /api/sheets/:id/unlock — admin only
-router.post('/:id/unlock', protect, requireRole('admin'), async (req, res) => {
+router.post('/:id/unlock', protect, requireRole('admin'), withSheet(canReadSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findByIdAndUpdate(req.params.id, { status: 'draft' }, { new: true });
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    const sheet = await moveSheet(req.sheet._id, { status: 'approved_locked' }, { status: 'draft', is_edit_requested: false, edit_request_reason: null });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
     await logAudit(req.user._id, 'admin_unlocked', sheet._id, {});
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // GET /api/sheets/:id/comments — get return comments
-router.get('/:id/comments', protect, async (req, res) => {
+router.get('/:id/comments', protect, withSheet(canReadSheet), async (req, res) => {
   try {
-    const comments = await Comment.find({ type: 'return', sheet_id: req.params.id })
+    const comments = await Comment.find({ type: 'return', sheet_id: req.sheet._id })
       .populate('manager_id', 'first_name last_name')
       .sort({ createdAt: -1 });
     res.json(comments);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // PATCH /api/sheets/:id/request-edit — employee requests edit
-router.patch('/:id/request-edit', protect, async (req, res) => {
+router.patch('/:id/request-edit', protect, withSheet(isOwner), async (req, res) => {
   try {
-    const { reason } = req.body;
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    if (sheet.owner_id.toString() !== req.user._id.toString())
-      return res.status(403).json({ message: 'Only owner can request edit' });
-    
-    sheet.is_edit_requested = true;
-    sheet.edit_request_reason = reason || 'No reason provided';
-    await sheet.save();
-    
+    const reason = text(req.body.reason) || 'No reason provided';
+    const sheet = await moveSheet(
+      req.sheet._id,
+      { status: 'approved_locked', is_edit_requested: { $ne: true } },
+      { is_edit_requested: true, edit_request_reason: reason }
+    );
+    if (!sheet) return res.status(409).json(WRONG_STATE);
+
     await logAudit(req.user._id, 'edit_requested', sheet._id, { reason });
 
     // Trigger Email Notification to Manager
@@ -397,20 +428,17 @@ router.patch('/:id/request-edit', protect, async (req, res) => {
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // POST /api/sheets/:id/approve-edit — manager/admin approves edit request
-router.post('/:id/approve-edit', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/approve-edit', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    
-    sheet.status = 'returned'; // Move back to returned so they can edit
-    sheet.is_edit_requested = false;
-    await sheet.save();
-    
+    // Back to returned, so the owner can edit and resubmit
+    const sheet = await moveSheet(req.sheet._id, OPEN_REQUEST, { status: 'returned', is_edit_requested: false, edit_request_reason: null });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
+
     await logAudit(req.user._id, 'edit_request_approved', sheet._id, {});
 
     // Trigger Email Notification to Employee
@@ -439,23 +467,19 @@ router.post('/:id/approve-edit', protect, requireRole('admin', 'manager'), async
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
 // POST /api/sheets/:id/reject-edit — manager/admin rejects edit request (must provide reason)
-router.post('/:id/reject-edit', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/reject-edit', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const { reason } = req.body;
-    if (!reason || reason.trim().length < 10)
+    const reason = text(req.body.reason);
+    if (!reason || reason.length < 10)
       return res.status(400).json({ message: 'A valid reason (at least 10 characters) is required to reject an edit request' });
 
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-
-    sheet.is_edit_requested = false;
-    sheet.edit_request_reason = null;
-    await sheet.save();
+    const sheet = await moveSheet(req.sheet._id, OPEN_REQUEST, { is_edit_requested: false, edit_request_reason: null });
+    if (!sheet) return res.status(409).json(WRONG_STATE);
 
     await logAudit(req.user._id, 'edit_request_rejected', sheet._id, { reason });
 
@@ -472,7 +496,7 @@ router.post('/:id/reject-edit', protect, requireRole('admin', 'manager'), async 
             <p>Your request to edit your goal sheet for <strong>${cycle ? cycle.name : 'Active Cycle'}</strong> has been <strong>rejected</strong> by your manager <strong>${req.user.first_name} ${req.user.last_name}</strong>.</p>
             <div style="background-color: #ffebee; border-left: 4px solid #d32f2f; padding: 15px; margin: 20px 0; border-radius: 4px;">
               <strong>Reason for Rejection:</strong><br/>
-              <p style="margin-top: 5px; font-style: italic; color: #c62828;">"${reason.trim()}"</p>
+              <p style="margin-top: 5px; font-style: italic; color: #c62828;">"${reason}"</p>
             </div>
             <p>Your goal sheet remains locked. If you have further concerns, please reach out to your manager directly.</p>
             <p style="font-size: 12px; color: #777; border-top: 1px solid #eaeaea; padding-top: 15px; margin-top: 30px;">This is a system generated notification. Please do not reply to this email.</p>
@@ -486,7 +510,7 @@ router.post('/:id/reject-edit', protect, requireRole('admin', 'manager'), async 
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 

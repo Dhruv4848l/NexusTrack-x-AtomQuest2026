@@ -19,7 +19,8 @@
  *    7. Seeds a few Comments (return feedback, check-in notes)
  *    8. Seeds Audit Logs for key events
  *
- *  Run:  node scratch/seedOrganization.js
+ *  Run:  SEED_PASSWORD=... node scratch/seedOrganization.js
+ *  Refuses any database that is not local, unless ALLOW_REMOTE_SEED=yes.
  * ======================================================================
  */
 
@@ -31,12 +32,15 @@ const Goal = require('../models/Goal');
 const Achievement = require('../models/Achievement');
 const Comment = require('../models/Comment');
 const AuditLog = require('../models/AuditLog');
+const { requireLocalDatabase, requirePassword } = require('../utils/scriptEnv');
 require('dotenv').config();
 
+requireLocalDatabase();
+
 // ────────────────────────────────────────────────────────────
-// All dummy users share this password: Atom@2026
+// All dummy users share the password in SEED_PASSWORD
 // ────────────────────────────────────────────────────────────
-const SHARED_PASSWORD = 'Atom@2026';
+const SHARED_PASSWORD = requirePassword('SEED_PASSWORD');
 
 // Emails that are NEVER deleted
 const PROTECTED_EMAILS = [
@@ -441,7 +445,7 @@ async function seed() {
     console.log(`  Goals:        ${goalCount}`);
     console.log(`  Achievements: ${achCount}`);
     console.log('═'.repeat(58));
-    console.log('\n  📌 All dummy accounts use password: Atom@2026');
+    console.log('\n  📌 All dummy accounts use the password in SEED_PASSWORD');
     console.log('  📌 Protected accounts are untouched.\n');
 
     process.exit(0);

@@ -1,13 +1,16 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const { requireEnv, requirePassword } = require('../utils/scriptEnv');
 require('dotenv').config();
+
+const dbaEmail = requireEnv('DBA_EMAIL').toLowerCase();
+const dbaPassword = requirePassword('DBA_PASSWORD');
 
 const seedDBA = async () => {
   try {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('Connected to MongoDB');
 
-    const dbaEmail = 'dba@atomberg.com';
     const existing = await User.findOne({ email: dbaEmail });
     
     if (existing) {
@@ -21,7 +24,7 @@ const seedDBA = async () => {
         first_name: 'Database',
         last_name: 'Admin',
         email: dbaEmail,
-        password: 'DbaPassword123!',
+        password: dbaPassword,
         roles: ['database_admin'],
         department: 'IT Infrastructure',
         employee_id: 'DBA001',

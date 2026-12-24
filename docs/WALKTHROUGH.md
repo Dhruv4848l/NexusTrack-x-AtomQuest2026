@@ -37,7 +37,7 @@ The login page features a split-pane design with Atomberg branding on the left (
 
 The DBA selects **"Database Admin"** from the role dropdown and enters credentials:
 - **Email:** `dba@atomberg.com`
-- **Password:** `DbaPassword123!`
+- **Password:** set by your administrator
 
 ![DBA Login Filled](https://res.cloudinary.com/df8zddj1n/image/upload/v1779142898/atomquest_walkthrough/login_page_filled.png)
 
@@ -66,7 +66,7 @@ The DBA fills in the new employee details:
 | First Name | Neha |
 | Last Name | Gupta |
 | Email | neha.gupta@atomberg.com |
-| Initial Password | Welcome@2026 |
+| Initial Password | set by your administrator |
 | Department | Engineering |
 | Employee ID | ENG-105 |
 
@@ -102,7 +102,7 @@ The list now shows Neha Gupta with **"Vikram Desai (Engineering)"** as her assig
 
 The DBA signs out. Neha logs in with the initial credentials provided by the DBA:
 - **Email:** `neha.gupta@atomberg.com`
-- **Password:** `Welcome@2026`
+- **Password:** set by your administrator
 
 ### Step 4.2 — First-Time Setup Screen
 
@@ -118,9 +118,9 @@ The page displays:
 ### Step 4.3 — Password Change Form Filled
 
 Neha enters:
-- **Current Password:** `Welcome@2026`
-- **New Password:** `Neha@Atom2026`
-- **Repeat Password:** `Neha@Atom2026`
+- **Current Password:** set by your administrator
+- **New Password:** a new personal password
+- **Repeat Password:** a new personal password
 
 ![First Login Filled](https://res.cloudinary.com/df8zddj1n/image/upload/v1779142907/atomquest_walkthrough/first_login_filled.png)
 
@@ -191,7 +191,7 @@ Clicking **"Submit for Approval"** changes the sheet status to **"Submitted"**. 
 
 Neha signs out. Manager **Vikram Desai** logs in:
 - **Email:** `vikram.desai@atomberg.com`
-- **Password:** `Atom@2026`
+- **Password:** set by your administrator
 - **Role:** Manager
 
 ### Step 7.2 — Approval Queue

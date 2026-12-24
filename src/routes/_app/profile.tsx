@@ -72,7 +72,8 @@ function ProfilePage() {
     if (newPass !== repeatPass) return toast.error("Passwords do not match");
     setBusy(true);
     try {
-      await authApi.changePassword({ currentPassword: currentPass, newPassword: newPass, repeatPassword: repeatPass });
+      const { data } = await authApi.changePassword({ currentPassword: currentPass, newPassword: newPass, repeatPassword: repeatPass });
+      localStorage.setItem("aq_token", data.token); // the old token stopped working
       toast.success("Password changed successfully");
       setCurrentPass("");
       setNewPass("");

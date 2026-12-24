@@ -14,6 +14,9 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
+// Turn on together with PASSWORD_RESET_ENABLED on the backend, once it can send email.
+const PASSWORD_RESET_ENABLED = import.meta.env.VITE_PASSWORD_RESET_ENABLED === "true";
+
 function Login() {
   const { user, loading, setAuth } = useAuth();
   const nav = useNavigate();
@@ -81,27 +84,16 @@ function Login() {
     }
   }
 
-  async function quickDemo(role: "employee" | "manager" | "admin") {
+  async function tryDemo() {
     setBusy(true);
-    const creds = {
-      employee: { email: "demo.employee@atomquest.app", password: "Atom!2026", first: "Aarav", last: "Sharma", roles: ["employee"] },
-      manager:  { email: "demo.manager@atomquest.app",  password: "Atom!2026", first: "Preksha", last: "Iyer", roles: ["employee", "manager"] },
-      admin:    { email: "demo.admin@atomquest.app",    password: "Atom!2026", first: "Riya", last: "Mehta", roles: ["employee", "manager", "admin"] },
-    }[role];
     try {
-      // Try login first; if fails, register then login
-      let res;
-      try {
-        res = await authApi.login(creds.email, creds.password);
-      } catch {
-        res = await authApi.register(creds.first, creds.last, creds.email, creds.password, undefined, undefined, creds.roles);
-      }
-      localStorage.setItem("activeRole", role);
-      setAuth(res.data.token, res.data.user);
-      toast.success(`Signed in as demo ${role}`);
+      const { data } = await authApi.demo();
+      localStorage.setItem("activeRole", data.activeRole);
+      setAuth(data.token, data.user);
+      toast.success("Signed in to the demo");
       nav({ to: "/dashboard" });
     } catch (err: any) {
-      toast.error(err.response?.data?.message ?? err.message);
+      toast.error(err.response?.status === 404 ? "Demo is not available" : err.response?.data?.message ?? err.message);
     } finally {
       setBusy(false);
     }
@@ -204,9 +196,11 @@ function Login() {
             <Field icon={Mail} type="email" placeholder="you@atomberg.com" value={email} onChange={setEmail} required />
             <Field icon={KeyRound} type="password" placeholder="Password" value={password} onChange={setPassword} required minLength={6} />
 
-            <div className="flex justify-end pt-1">
-              <button type="button" onClick={() => setForgotModal(true)} className="text-[11px] font-semibold text-primary hover:underline transition-colors">Forgot password?</button>
-            </div>
+            {PASSWORD_RESET_ENABLED && (
+              <div className="flex justify-end pt-1">
+                <button type="button" onClick={() => setForgotModal(true)} className="text-[11px] font-semibold text-primary hover:underline transition-colors">Forgot password?</button>
+              </div>
+            )}
 
             <button disabled={busy} className="pill w-full px-5 py-3.5 mt-2 text-sm font-bold text-primary-foreground disabled:opacity-60 transition-all active:scale-[0.98]" style={{ background: "var(--gradient-cool)", boxShadow: "var(--shadow-soft-sm)" }}>
               {busy ? "Signing in…" : "Sign in to GoalPortal"}
@@ -219,17 +213,12 @@ function Login() {
           </AnimatePresence>
 
           <div className="mt-8 pt-6 border-t border-border/50">
-            <div className="text-[10px] uppercase tracking-widest font-bold text-muted-foreground mb-4 text-center">Or try a demo persona</div>
-            <div className="grid grid-cols-3 gap-2">
-              {(["employee", "manager", "admin"] as const).map((r) => (
-                <button key={r} onClick={() => quickDemo(r)} disabled={busy}
-                  className="pill text-xs font-bold py-2.5 capitalize bg-secondary text-secondary-foreground hover:shadow-[var(--shadow-soft-sm)] transition disabled:opacity-50">
-                  {r}
-                </button>
-              ))}
-            </div>
+            <button onClick={tryDemo} disabled={busy}
+              className="pill w-full text-xs font-bold py-2.5 bg-secondary text-secondary-foreground hover:shadow-[var(--shadow-soft-sm)] transition disabled:opacity-50">
+              Try the demo
+            </button>
             <p className="text-[10px] text-muted-foreground mt-4 text-center leading-relaxed max-w-[280px] mx-auto">
-              Demo accounts are created on first click. Connect your MongoDB Atlas DB and backend first.
+              Opens a sample employee account. No sign-up needed.
             </p>
           </div>
         </motion.div>
@@ -275,7 +264,7 @@ function ForgotModal({ onClose }: { onClose: () => void }) {
     setBusy(true);
     try {
       await authApi.requestForgotPassword(identifier);
-      toast.success("OTP sent to your email/phone (check server logs)");
+      toast.success("If that account exists, a reset code has been sent to its email.");
       setStep(2);
     } catch (err: any) {
       toast.error(err.response?.data?.message ?? err.message);
@@ -308,7 +297,7 @@ function ForgotModal({ onClose }: { onClose: () => void }) {
 
         {step === 1 ? (
           <form onSubmit={requestOtp} className="space-y-4">
-            <p className="text-sm text-muted-foreground">Enter your registered email or phone number to receive a verification OTP.</p>
+            <p className="text-sm text-muted-foreground">Enter your registered email or phone number and we will email you a verification code.</p>
             <Field icon={Mail} placeholder="Email or Phone" value={identifier} onChange={setIdentifier} required />
             <button disabled={busy} className="pill w-full px-4 py-3 text-sm font-bold text-primary-foreground disabled:opacity-60 transition" style={{ background: "var(--gradient-cool)" }}>
               {busy ? "Sending…" : "Send OTP"}

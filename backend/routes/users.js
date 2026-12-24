@@ -3,6 +3,11 @@ const router = express.Router();
 const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
 const { protect, requireRole } = require('../middleware/auth');
+const { sendError } = require('../utils/errors');
+const { validatePassword } = require('../utils/validation');
+const { text } = require('../utils/input');
+
+const VALID_ROLES = ['employee', 'manager', 'admin', 'database_admin'];
 
 const logAudit = (actorId, action, entityId, details = {}) =>
   AuditLog.create({ actor_id: actorId, entity: 'user', entity_id: entityId?.toString(), action, details });
@@ -13,7 +18,44 @@ router.get('/', protect, requireRole('admin', 'manager', 'database_admin'), asyn
     const users = await User.find().select('-password').populate('manager_id', 'first_name last_name email');
     res.json(users);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
+  }
+});
+
+// POST /api/users: create a user (admin/dba only)
+router.post('/', protect, requireRole('admin', 'database_admin'), async (req, res) => {
+  try {
+    const first_name = text(req.body.first_name);
+    const last_name = text(req.body.last_name);
+    const email = text(req.body.email);
+    const { password } = req.body;
+    const roles = req.body.roles ?? ['employee'];
+    if (!first_name || !last_name || !email)
+      return res.status(400).json({ message: 'first_name, last_name and email are required' });
+    if (typeof password !== 'string' || !validatePassword(password))
+      return res.status(400).json({ message: 'Password does not meet complexity requirements' });
+    if (!Array.isArray(roles) || !roles.length || !roles.every((r) => VALID_ROLES.includes(r)))
+      return res.status(400).json({ message: 'Invalid role value' });
+    if (await User.exists({ email: email.toLowerCase() }))
+      return res.status(409).json({ message: 'Email already registered' });
+
+    const user = await User.create({
+      first_name,
+      last_name,
+      email,
+      password,
+      roles,
+      department: text(req.body.department),
+      employee_id: text(req.body.employee_id) ?? undefined,
+      is_first_login: true,
+    });
+    await logAudit(req.user._id, 'user_created', user._id, { email: user.email, roles });
+    res.status(201).json(user);
+  } catch (err) {
+    if (err.code === 11000)
+      return res.status(409).json({ message: 'Email or employee ID is already in use' });
+    console.error(err);
+    res.status(500).json({ message: 'Could not create the user' });
   }
 });
 
@@ -24,7 +66,7 @@ router.get('/:id', protect, requireRole('admin', 'manager', 'database_admin'), a
     if (!user) return res.status(404).json({ message: 'User not found' });
     res.json(user);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -38,16 +80,18 @@ router.patch('/:id', protect, requireRole('admin', 'database_admin'), async (req
     if (department !== undefined) updates.department = department;
     if (manager_id !== undefined) updates.manager_id = manager_id || null;
     if (avatar_color !== undefined) updates.avatar_color = avatar_color;
-    if (employee_id !== undefined) updates.employee_id = employee_id;
+    if (employee_id) updates.employee_id = employee_id;
     if (phone_number !== undefined) updates.phone_number = phone_number;
     if (dob !== undefined) updates.dob = dob;
 
-    const user = await User.findByIdAndUpdate(req.params.id, updates, { new: true }).select('-password');
+    // An emptied ID is removed, not stored: the unique index allows only one empty value.
+    const changes = employee_id !== undefined && !employee_id ? { ...updates, $unset: { employee_id: 1 } } : updates;
+    const user = await User.findByIdAndUpdate(req.params.id, changes, { new: true, runValidators: true }).select('-password');
     if (!user) return res.status(404).json({ message: 'User not found' });
     await logAudit(req.user._id, 'profile_updated', user._id, updates);
     res.json(user);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -56,8 +100,7 @@ router.patch('/:id/roles', protect, requireRole('admin', 'database_admin'), asyn
   try {
     const { roles } = req.body;
     if (!Array.isArray(roles)) return res.status(400).json({ message: 'roles must be an array' });
-    const validRoles = ['employee', 'manager', 'admin', 'database_admin'];
-    if (!roles.every((r) => validRoles.includes(r)))
+    if (!roles.every((r) => VALID_ROLES.includes(r)))
       return res.status(400).json({ message: 'Invalid role value' });
 
     const user = await User.findByIdAndUpdate(req.params.id, { roles }, { new: true }).select('-password');
@@ -65,7 +108,7 @@ router.patch('/:id/roles', protect, requireRole('admin', 'database_admin'), asyn
     await logAudit(req.user._id, 'roles_updated', user._id, { roles });
     res.json(user);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -75,7 +118,7 @@ router.get('/team/my', protect, requireRole('admin', 'manager'), async (req, res
     const team = await User.find({ manager_id: req.user._id }).select('-password');
     res.json(team);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -97,7 +140,7 @@ router.delete('/:id', protect, requireRole('admin', 'database_admin'), async (re
     await logAudit(req.user._id, 'user_deleted', req.params.id, { email: user.email, name: `${user.first_name} ${user.last_name}` });
     res.json({ ok: true, message: `User ${user.first_name} ${user.last_name} has been deleted` });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
