@@ -84,3 +84,31 @@ test('user records in replies carry no reset or session fields, including old pl
   for (const res of [await call(people.emp3, 'GET', '/auth/me'), await call(people.admin, 'GET', '/users')])
     assert.doesNotMatch(JSON.stringify(res.body), /otp_|token_version|"password"/);
 });
+
+test('requests sent together: one code goes out, and it works once', async () => {
+  const user = await makeUser('Together', ['employee']);
+  await Promise.all([request(user.email), request(user.email), request(user.email)]);
+  assert.equal(sent.length, 1);
+  const results = await Promise.all([verify(user.email, lastCode()), verify(user.email, lastCode()), verify(user.email, lastCode())]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 400, 400]);
+});
+
+test('changing the password cancels a reset code sent earlier', async () => {
+  const user = await makeUser('Cancel', ['employee']);
+  await request(user.email);
+  const { token } = (await login(user.email, PASSWORD)).body;
+  const body = { currentPassword: PASSWORD, newPassword: 'Third-Pass3!', repeatPassword: 'Third-Pass3!' };
+  assert.equal((await call(token, 'POST', '/auth/change-password', body)).status, 200);
+  assert.equal((await verify(user.email, lastCode())).status, 400);
+  assert.equal((await login(user.email, 'Third-Pass3!')).status, 200);
+});
+
+test('two password changes at once leave only one working session', async () => {
+  const user = await makeUser('Twice', ['employee']);
+  const { token } = (await login(user.email, PASSWORD)).body;
+  const body = { currentPassword: PASSWORD, newPassword: NEW_PASSWORD, repeatPassword: NEW_PASSWORD };
+  const results = await Promise.all([1, 2].map(() => call(token, 'POST', '/auth/change-password', body)));
+  const tokens = [token, ...results.map((r) => r.body.token).filter(Boolean)];
+  const alive = await Promise.all(tokens.map((t) => call(t, 'GET', '/auth/me')));
+  assert.equal(alive.filter((r) => r.status === 200).length, 1);
+});

@@ -14,6 +14,10 @@ const fs = require('fs');
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 
+// Ends every session of the user. The database does the counting, so two changes at once never share a version.
+const endSessions = (userId) =>
+  User.findByIdAndUpdate(userId, { $inc: { token_version: 1 } }, { new: true });
+
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   try {
@@ -50,7 +54,8 @@ router.post('/demo', async (_req, res) => {
   try {
     const email = process.env.DEMO_USER_EMAIL;
     const user = email ? await User.findOne({ email }) : null;
-    if (!user || user.roles.length !== 1 || user.roles[0] !== 'employee')
+    // A first-login account would ask the visitor for a password they do not have
+    if (!user || user.roles.length !== 1 || user.roles[0] !== 'employee' || user.is_first_login)
       return res.status(404).json({ message: 'Demo is not available' });
     res.json({ token: signToken(user), user, activeRole: 'employee' });
   } catch (err) {
@@ -78,10 +83,12 @@ router.post('/change-password', protect, async (req, res) => {
 
     user.password = newPassword;
     user.is_first_login = false;
-    user.token_version = (user.token_version || 0) + 1;
+    user.otp_hash = null; // a reset code sent earlier must not undo this change
+    user.otp_expires = null;
+    const current = await endSessions(user._id);
     await user.save();
 
-    res.json({ message: 'Password updated successfully', token: signToken(user) });
+    res.json({ message: 'Password updated successfully', token: signToken(current) });
   } catch (err) {
     sendError(res, err);
   }
@@ -108,13 +115,13 @@ router.post('/forgot-password/request', resetEnabled, async (req, res) => {
 
     const now = Date.now();
     const otp = crypto.randomInt(100000, 1000000).toString();
-    const user = await User.findOne({ $or: [{ email: identifier }, { phone_number: identifier }] });
-    if (user && (!user.otp_sent_at || now - user.otp_sent_at.getTime() > OTP_COOLDOWN_MS)) {
-      user.otp_hash = hashOtp(user._id, otp);
-      user.otp_expires = now + OTP_TTL_MS;
-      user.otp_attempts = 0;
-      user.otp_sent_at = now;
-      await user.save();
+    const account = await User.findOne({ $or: [{ email: identifier }, { phone_number: identifier }] });
+    // Claim the cooldown in one step, so two requests together send only one code
+    const user = account && (await User.findOneAndUpdate(
+      { _id: account._id, $or: [{ otp_sent_at: null }, { otp_sent_at: { $lt: new Date(now - OTP_COOLDOWN_MS) } }] },
+      { otp_hash: hashOtp(account._id, otp), otp_expires: now + OTP_TTL_MS, otp_attempts: 0, otp_sent_at: now }
+    ));
+    if (user) {
       sendEmail({
         to: user.email,
         subject: 'Your NexusTrack reset code',
@@ -157,10 +164,15 @@ router.post('/forgot-password/verify', resetEnabled, async (req, res) => {
     if (!expected || expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual))
       return res.status(400).json({ message: 'Invalid or expired code' });
 
+    // Use the code up before changing anything, so it works for one request only
+    const claimed = await User.findOneAndUpdate(
+      { _id: user._id, otp_hash: user.otp_hash },
+      { otp_hash: null, otp_expires: null }
+    );
+    if (!claimed) return res.status(400).json({ message: 'Invalid or expired code' });
+
+    await endSessions(user._id);
     user.password = newPassword;
-    user.otp_hash = null;
-    user.otp_expires = null;
-    user.token_version = (user.token_version || 0) + 1;
     await user.save();
     res.json({ message: 'Password reset successfully' });
   } catch (err) {

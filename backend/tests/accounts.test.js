@@ -46,7 +46,8 @@ test('user creation refuses bad roles and weak passwords', async () => {
 test('the demo opens only a preset account that is just an employee', async () => {
   assert.equal((await call(null, 'POST', '/auth/demo')).status, 404);
   const both = await makeUser('DemoBoth', ['employee', 'admin']);
-  for (const email of [people.managerA.email, people.admin.email, both.email]) {
+  const fresh = await makeUser('DemoFresh', ['employee'], { is_first_login: true });
+  for (const email of [people.managerA.email, people.admin.email, both.email, fresh.email]) {
     process.env.DEMO_USER_EMAIL = email;
     assert.equal((await call(null, 'POST', '/auth/demo')).status, 404);
   }
