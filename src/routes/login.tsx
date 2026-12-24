@@ -14,6 +14,9 @@ export const Route = createFileRoute("/login")({
   component: Login,
 });
 
+// Turn on together with PASSWORD_RESET_ENABLED on the backend, once it can send email.
+const PASSWORD_RESET_ENABLED = import.meta.env.VITE_PASSWORD_RESET_ENABLED === "true";
+
 function Login() {
   const { user, loading, setAuth } = useAuth();
   const nav = useNavigate();
@@ -204,9 +207,11 @@ function Login() {
             <Field icon={Mail} type="email" placeholder="you@atomberg.com" value={email} onChange={setEmail} required />
             <Field icon={KeyRound} type="password" placeholder="Password" value={password} onChange={setPassword} required minLength={6} />
 
-            <div className="flex justify-end pt-1">
-              <button type="button" onClick={() => setForgotModal(true)} className="text-[11px] font-semibold text-primary hover:underline transition-colors">Forgot password?</button>
-            </div>
+            {PASSWORD_RESET_ENABLED && (
+              <div className="flex justify-end pt-1">
+                <button type="button" onClick={() => setForgotModal(true)} className="text-[11px] font-semibold text-primary hover:underline transition-colors">Forgot password?</button>
+              </div>
+            )}
 
             <button disabled={busy} className="pill w-full px-5 py-3.5 mt-2 text-sm font-bold text-primary-foreground disabled:opacity-60 transition-all active:scale-[0.98]" style={{ background: "var(--gradient-cool)", boxShadow: "var(--shadow-soft-sm)" }}>
               {busy ? "Signing in…" : "Sign in to GoalPortal"}
@@ -275,7 +280,7 @@ function ForgotModal({ onClose }: { onClose: () => void }) {
     setBusy(true);
     try {
       await authApi.requestForgotPassword(identifier);
-      toast.success("OTP sent to your email/phone (check server logs)");
+      toast.success("If that account exists, a reset code has been sent to its email.");
       setStep(2);
     } catch (err: any) {
       toast.error(err.response?.data?.message ?? err.message);
@@ -308,7 +313,7 @@ function ForgotModal({ onClose }: { onClose: () => void }) {
 
         {step === 1 ? (
           <form onSubmit={requestOtp} className="space-y-4">
-            <p className="text-sm text-muted-foreground">Enter your registered email or phone number to receive a verification OTP.</p>
+            <p className="text-sm text-muted-foreground">Enter your registered email or phone number and we will email you a verification code.</p>
             <Field icon={Mail} placeholder="Email or Phone" value={identifier} onChange={setIdentifier} required />
             <button disabled={busy} className="pill w-full px-4 py-3 text-sm font-bold text-primary-foreground disabled:opacity-60 transition" style={{ background: "var(--gradient-cool)" }}>
               {busy ? "Sending…" : "Send OTP"}

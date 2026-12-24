@@ -17,6 +17,9 @@ const protect = async (req, res, next) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     req.user = await User.findById(decoded.id).select('-password');
     if (!req.user) return res.status(401).json({ message: 'User not found' });
+    // A password change or reset raises token_version, which ends every older session.
+    if ((decoded.v || 0) !== (req.user.token_version || 0))
+      return res.status(401).json({ message: 'Session expired — please sign in again' });
     next();
   } catch (err) {
     return res.status(401).json({ message: 'Not authorized — invalid token' });

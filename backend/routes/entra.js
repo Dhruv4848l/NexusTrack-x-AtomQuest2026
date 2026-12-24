@@ -1,15 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const axios = require('axios');
-const jwt = require('jsonwebtoken');
 const User = require('../models/User');
-
-// Generate JWT token (copied logic from auth.js to keep it consistent)
-const generateToken = (id, email) => {
-  return jwt.sign({ id, email }, process.env.JWT_SECRET, {
-    expiresIn: process.env.JWT_EXPIRES_IN,
-  });
-};
+const { signToken } = require('../utils/token');
 
 // Initiate Microsoft Login
 router.get('/login', (req, res) => {
@@ -139,7 +132,7 @@ router.get('/callback', async (req, res) => {
     }
 
     // 6. Generate local JWT and redirect to frontend
-    const token = generateToken(user._id, user.email);
+    const token = signToken(user);
     
     // We pass the token and user data back to the frontend via URL parameters or a self-submitting form.
     // The easiest for a React SPA is redirecting to a specific frontend route with the token in query params.

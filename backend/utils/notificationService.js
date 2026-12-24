@@ -14,7 +14,9 @@ const sendEmail = async ({ to, subject, html }) => {
     console.log('==================================================');
     console.log('📬 [EMAIL MOCK - GMAIL CREDENTIALS MISSING] Would send to:', to);
     console.log('Subject:', subject);
-    console.log('Body preview:', html.replace(/<[^>]*>/g, ' ').substring(0, 300) + '...');
+    // The body can hold a reset code, so it stays out of production logs.
+    if (process.env.NODE_ENV !== 'production')
+      console.log('Body preview:', html.replace(/<[^>]*>/g, ' ').substring(0, 300) + '...');
     console.log('==================================================\n');
     return { success: true, mocked: true };
   }
