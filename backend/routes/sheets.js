@@ -42,10 +42,9 @@ router.get('/', protect, async (req, res) => {
   try {
     const isAdmin = req.user.roles.includes('admin');
     const isManager = req.user.roles.includes('manager');
-    const isDBA = req.user.roles.includes('database_admin');
 
     let filter = {};
-    if (isAdmin || isDBA) {
+    if (isAdmin) {
       filter = {}; // Admins see everything
     } else if (isManager) {
       // Managers see their own sheets + sheets of their team

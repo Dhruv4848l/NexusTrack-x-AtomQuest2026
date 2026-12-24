@@ -96,3 +96,20 @@ test('shared goals go only to a manager\'s own team, and only to sheets that can
   assert.equal((await push(people.managerA, ids(people.emp1))).body.pushed, 0);
   assert.equal(await Goal.countDocuments({ sheet_id: sheet._id }), 1);
 });
+
+test('the sheet list shows only sheets the user may open', async () => {
+  const dba = await makeUser('ListDba', ['database_admin']);
+  const dbaManager = await makeUser('ListDbaManager', ['database_admin', 'manager']);
+  const report = await makeUser('ListReport', ['employee'], { manager_id: dbaManager._id });
+  const own = await makeSheet(dba);
+  const team = await makeSheet(report, 'submitted');
+  await makeSheet(people.emp3, 'submitted');
+
+  const listed = async (who) => (await call(who, 'GET', '/sheets')).body.map((s) => s._id);
+  assert.deepEqual(await listed(dba), [String(own.sheet._id)]);
+  assert.deepEqual(await listed(dbaManager), [String(team.sheet._id)]);
+  assert.equal((await listed(people.admin)).length, await GoalSheet.countDocuments());
+  for (const who of [dba, dbaManager, people.managerA, people.emp1])
+    for (const id of await listed(who))
+      assert.equal((await call(who, 'GET', `/sheets/${id}`)).status, 200);
+});
