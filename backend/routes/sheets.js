@@ -8,6 +8,7 @@ const Cycle = require('../models/Cycle');
 const AuditLog = require('../models/AuditLog');
 const Comment = require('../models/Comment');
 const { protect, requireRole } = require('../middleware/auth');
+const { sendError } = require('../utils/errors');
 const { sendNotification } = require('../utils/notificationService');
 
 const logAudit = (actorId, action, entityId, details = {}) =>
@@ -37,9 +38,10 @@ router.get('/', protect, async (req, res) => {
       .populate('cycle_id', 'name is_active')
       .populate('approved_by', 'first_name last_name')
       .sort({ createdAt: -1 });
-    res.json(sheets);
+    // Sheets of deleted users have no owner to show, and the screens cannot render them.
+    res.json(sheets.filter((s) => s.owner_id));
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -53,7 +55,7 @@ router.get('/my', protect, async (req, res) => {
       .populate('approved_by', 'first_name last_name');
     res.json(sheet || null);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -66,14 +68,14 @@ router.get('/:id', protect, async (req, res) => {
       .populate('approved_by', 'first_name last_name');
     if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
     // Only owner, manager, or admin can view
-    const isOwner = sheet.owner_id._id.toString() === req.user._id.toString();
+    const isOwner = String(sheet.owner_id?._id) === String(req.user._id);
     const isPrivileged = req.user.roles.some((r) => ['admin', 'manager'].includes(r));
     if (!isOwner && !isPrivileged) return res.status(403).json({ message: 'Forbidden' });
 
     const goals = await Goal.find({ sheet_id: sheet._id }).sort({ position: 1 });
     res.json({ sheet, goals });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -84,13 +86,8 @@ router.post('/save', protect, async (req, res) => {
     if (!cycleId) return res.status(400).json({ message: 'cycleId is required' });
 
     // Find or create sheet
-    let sheet = sheetId
-      ? await GoalSheet.findById(sheetId)
-      : await GoalSheet.findOne({ owner_id: req.user._id, cycle_id: cycleId });
-
-    if (!sheet) {
-      sheet = await GoalSheet.create({ owner_id: req.user._id, cycle_id: cycleId, status: 'draft' });
-    }
+    const sheet =
+      (sheetId && (await GoalSheet.findById(sheetId))) || (await GoalSheet.findOrCreate(req.user._id, cycleId));
 
     if (sheet.owner_id.toString() !== req.user._id.toString())
       return res.status(403).json({ message: 'Forbidden' });
@@ -110,23 +107,43 @@ router.post('/save', protect, async (req, res) => {
         return res.status(400).json({ message: 'Every goal must have a title' });
     }
 
-    // Delete old goals and re-insert
-    await Goal.deleteMany({ sheet_id: sheet._id });
-    if (goals && goals.length > 0) {
-      const rows = goals.map((g, i) => ({
+    // Keep the ids of goals that are already on this sheet, so their check-ins stay linked
+    const oldGoals = await Goal.find({ sheet_id: sheet._id });
+    const oldById = new Map(oldGoals.map((g) => [String(g._id), g]));
+    const newGoals = (goals ?? []).map((g, i) => {
+      const old = oldById.get(String(g?._id));
+      oldById.delete(String(g?._id));
+      return new Goal({
+        ...(old && { _id: old._id }),
         sheet_id: sheet._id,
-        thrust_area: g.thrust_area,
-        title: g.title,
-        description: g.description ?? null,
-        uom_type: g.uom_type,
-        target: g.target ?? null,
-        target_date: g.target_date ?? null,
-        weightage: g.weightage,
+        thrust_area: g?.thrust_area,
+        title: g?.title,
+        description: g?.description ?? null,
+        uom_type: g?.uom_type,
+        target: g?.target ?? null,
+        target_date: g?.target_date ?? null,
+        weightage: g?.weightage,
         position: i,
-        shared_parent_id: g.shared_parent_id ?? null,
-      }));
-      await Goal.insertMany(rows);
+        shared_parent_id: old?.shared_parent_id ?? null,
+      });
+    });
+
+    // Check every goal before writing, so a bad one never costs the user the saved ones
+    for (const [i, goal] of newGoals.entries()) {
+      const invalid = goal.validateSync();
+      if (invalid) {
+        const reasons = Object.values(invalid.errors).map((e) => e.message).join(' ');
+        return res.status(400).json({ message: `Goal ${i + 1}: ${reasons}` });
+      }
     }
+    await Goal.bulkWrite([
+      ...newGoals.map((goal) => {
+        const { _id, ...fields } = goal.toObject();
+        return { updateOne: { filter: { _id }, update: { $set: fields }, upsert: true } };
+      }),
+      // Whatever is left in oldById was removed by the user
+      { deleteMany: { filter: { _id: { $in: [...oldById.values()].map((g) => g._id) } } } },
+    ]);
 
     if (submit) {
       sheet.status = 'submitted';
@@ -165,7 +182,7 @@ router.post('/save', protect, async (req, res) => {
 
     res.json({ sheetId: sheet._id });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -206,7 +223,7 @@ router.post('/:id/approve', protect, requireRole('admin', 'manager'), async (req
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -275,7 +292,7 @@ router.post('/:id/approve-with-edits', protect, requireRole('admin', 'manager'),
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -322,7 +339,7 @@ router.post('/:id/return', protect, requireRole('admin', 'manager'), async (req,
 
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -334,7 +351,7 @@ router.post('/:id/unlock', protect, requireRole('admin'), async (req, res) => {
     await logAudit(req.user._id, 'admin_unlocked', sheet._id, {});
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -346,7 +363,7 @@ router.get('/:id/comments', protect, async (req, res) => {
       .sort({ createdAt: -1 });
     res.json(comments);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -397,7 +414,7 @@ router.patch('/:id/request-edit', protect, async (req, res) => {
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -439,7 +456,7 @@ router.post('/:id/approve-edit', protect, requireRole('admin', 'manager'), async
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -486,7 +503,7 @@ router.post('/:id/reject-edit', protect, requireRole('admin', 'manager'), async 
 
     res.json({ ok: true, sheet });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 

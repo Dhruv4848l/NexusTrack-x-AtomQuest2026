@@ -7,6 +7,7 @@ const Comment = require('../models/Comment');
 const AuditLog = require('../models/AuditLog');
 const { computeScore } = require('../utils/scoreEngine');
 const { protect, requireRole } = require('../middleware/auth');
+const { sendError } = require('../utils/errors');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
@@ -45,7 +46,7 @@ router.get('/', protect, async (req, res) => {
     const achievements = await Achievement.find({ goal_id: goalId }).sort({ quarter: 1 });
     res.json(achievements);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -57,7 +58,7 @@ router.get('/sheet/:sheetId', protect, async (req, res) => {
     const achievements = await Achievement.find({ goal_id: { $in: goalIds } });
     res.json(achievements);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -117,7 +118,7 @@ router.post('/upsert', protect, async (req, res) => {
         computed_score: score,
         notes: notes ?? null,
       },
-      { upsert: true, new: true }
+      { upsert: true, new: true, runValidators: true }
     );
 
     // ── A4: Shared goal achievement sync ──
@@ -143,7 +144,7 @@ router.post('/upsert', protect, async (req, res) => {
             computed_score: sibScore,
             notes: `Synced from shared goal owner`,
           },
-          { upsert: true, new: true }
+          { upsert: true, new: true, runValidators: true }
         );
       }
     }
@@ -151,7 +152,7 @@ router.post('/upsert', protect, async (req, res) => {
     await logAudit(req.user._id, `actual_${quarter}`, goalId, { actual: actualValue, status, score });
     res.json({ achievement, score });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -171,7 +172,7 @@ router.post('/comment', protect, requireRole('admin', 'manager'), async (req, re
     });
     res.status(201).json(newComment);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -183,11 +184,11 @@ router.get('/comments', protect, async (req, res) => {
     const filter = { type: 'checkin', goal_id: goalId };
     if (quarter) filter.quarter = quarter;
     const comments = await Comment.find(filter)
-      .populate('manager_id', 'full_name')
+      .populate('manager_id', 'first_name last_name')
       .sort({ createdAt: -1 });
     res.json(comments);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -205,7 +206,7 @@ router.post('/:id/proof', protect, upload.single('file'), async (req, res) => {
     await logAudit(req.user._id, 'proof_uploaded', ach.goal_id, { filename: req.file.originalname });
     res.json({ ok: true, achievement: ach });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 

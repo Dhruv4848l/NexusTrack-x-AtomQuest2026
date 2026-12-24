@@ -3,6 +3,7 @@ const router = express.Router();
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { protect } = require('../middleware/auth');
+const { sendError } = require('../utils/errors');
 const { validatePassword } = require('../utils/validation');
 const crypto = require('crypto');
 const multer = require('multer');
@@ -41,7 +42,7 @@ router.post('/register', async (req, res) => {
     const token = signToken(user._id);
     res.status(201).json({ token, user });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -71,7 +72,7 @@ router.post('/login', async (req, res) => {
     const userData = user.toJSON();
     res.json({ token, user: userData, is_first_login: user.is_first_login, activeRole });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -96,7 +97,7 @@ router.post('/change-password', protect, async (req, res) => {
 
     res.json({ message: 'Password updated successfully' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -116,7 +117,7 @@ router.post('/forgot-password/request', async (req, res) => {
     console.log(`[OTP DEBUG] Sent to ${identifier}: ${otp}`);
     res.json({ message: 'OTP sent successfully' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -146,7 +147,7 @@ router.post('/forgot-password/verify', async (req, res) => {
 
     res.json({ message: 'Password reset successfully' });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -193,7 +194,7 @@ router.post('/avatar', protect, upload.single('avatar'), async (req, res) => {
     
     res.json({ user });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 
@@ -209,10 +210,10 @@ router.patch('/me', protect, async (req, res) => {
     if (profile_image !== undefined) updates.profile_image = profile_image;
     if (personal_email !== undefined) updates.personal_email = personal_email || null;
 
-    const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true });
+    const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true, runValidators: true });
     res.json({ user });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    sendError(res, err);
   }
 });
 

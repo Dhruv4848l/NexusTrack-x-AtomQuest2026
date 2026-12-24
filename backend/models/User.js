@@ -7,7 +7,8 @@ const userSchema = new mongoose.Schema(
     last_name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     password: { type: String, required: true, minlength: 6 },
-    employee_id: { type: String, unique: true, sparse: true },
+    // Leave an empty ID out of the document: the sparse unique index still counts null and '' as values.
+    employee_id: { type: String, unique: true, sparse: true, set: (v) => v || undefined },
     phone_number: { type: String, default: null },
     dob: { type: Date, default: null },
     department: { type: String, default: null },
