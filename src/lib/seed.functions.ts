@@ -7,7 +7,7 @@ async function assertAdmin(userId: string) {
   if (!data?.some((r) => r.role === "admin")) throw new Error("Admin only");
 }
 
-const PASSWORD = "Atom!2026";
+const PASSWORD = process.env.SEED_PASSWORD ?? "";
 
 const PEOPLE = [
   { email: "demo.manager@atomquest.app",  full_name: "Preksha Iyer",  role: "manager"  as const, department: "Sales" },
@@ -31,6 +31,7 @@ export const seedDemoOrg = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     await assertAdmin(context.userId);
+    if (!PASSWORD) throw new Error("SEED_PASSWORD is not set");
 
     const ids: Record<string, string> = {};
     for (const p of PEOPLE) {

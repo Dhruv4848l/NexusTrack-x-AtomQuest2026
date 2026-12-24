@@ -177,19 +177,14 @@ The frontend will be available at **`http://localhost:8080`**
 
 ### 4. First Run — Create an Admin Account
 
-Use the **demo persona** buttons on the login page, or register manually via the API:
+There is no public sign-up. Create the first admin with a script, using an email and password you choose:
 
 ```bash
-curl -X POST http://localhost:5000/api/auth/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "first_name": "Riya",
-    "last_name": "Mehta",
-    "email": "admin@atomquest.app",
-    "password": "Atom!2026",
-    "roles": ["employee", "manager", "admin"]
-  }'
+cd backend
+ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='<your password>' node scratch/createAdmin.js
 ```
+
+After that, admins create users under **People Management**. To offer a "Try the demo" button on the login page, set `DEMO_USER_EMAIL` on the backend to an account that has only the employee role.
 
 > **Password policy:** Minimum 8 characters, at least one uppercase, one lowercase, one number, one special character.
 
@@ -203,12 +198,12 @@ All endpoints are prefixed with `/api`. Protected routes require `Authorization:
 
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
-| `POST` | `/register` | Public | Register a new user |
 | `POST` | `/login` | Public | Login; returns JWT + user |
+| `POST` | `/demo` | Public | Sign in to the preset employee demo account, if one is set |
 | `GET` | `/me` | 🔒 | Get current user profile |
 | `PATCH` | `/me` | 🔒 | Update profile (dept, avatar, phone, DOB) |
 | `POST` | `/change-password` | 🔒 | Change password (first-login enforcement) |
-| `POST` | `/forgot-password/request` | Public | Send OTP to email/phone |
+| `POST` | `/forgot-password/request` | Public | Email a reset code (only when `PASSWORD_RESET_ENABLED=true`) |
 | `POST` | `/forgot-password/verify` | Public | Verify OTP and reset password |
 
 ### Users — `/api/users`
@@ -216,7 +211,8 @@ All endpoints are prefixed with `/api`. Protected routes require `Authorization:
 | Method | Endpoint | Auth | Description |
 |---|---|---|---|
 | `GET` | `/` | 🔒 Admin | List all users |
-| `GET` | `/my-team` | 🔒 Manager | List direct reports |
+| `POST` | `/` | 🔒 Admin/DBA | Create a user |
+| `GET` | `/team/my` | 🔒 Manager | List direct reports |
 | `PATCH` | `/:id/roles` | 🔒 Admin | Set roles for a user |
 
 ### Cycles — `/api/cycles`
@@ -353,7 +349,9 @@ AtomBerg Hackathon/
 │   ├── utils/
 │   │   ├── notificationService.js   # Resend API / console mock
 │   │   └── validation.js
-│   ├── server.js
+│   ├── app.js                       # Express app and routes
+│   ├── server.js                    # Connects to MongoDB, then starts the app
+│   ├── tests/                       # npm test (in-memory MongoDB)
 │   ├── .env.example
 │   └── package.json
 │
@@ -438,7 +436,7 @@ git push -u origin main
 - [ ] Set `RESEND_API_KEY` with a verified sender domain
 - [ ] Set `FRONTEND_URL` to the production domain (for email CTA links)
 - [ ] Set `NODE_ENV=production` on the backend
-- [ ] Update CORS origins in `backend/server.js` to the production frontend URL
+- [ ] Update CORS origins in `backend/app.js` to the production frontend URL
 - [ ] Run `npm run build` for the frontend and serve the `dist/` folder
 
 ---

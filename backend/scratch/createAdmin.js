@@ -1,13 +1,16 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const { requireEnv, requirePassword } = require('../utils/scriptEnv');
 require('dotenv').config();
+
+const adminEmail = requireEnv('ADMIN_EMAIL').toLowerCase();
+const adminPassword = requirePassword('ADMIN_PASSWORD');
 
 const createAdmin = async () => {
   try {
     await mongoose.connect(process.env.MONGODB_URI);
     console.log('Connected to MongoDB');
 
-    const adminEmail = 'admin@atomberg.com';
     const existing = await User.findOne({ email: adminEmail });
     
     if (existing) {
@@ -20,7 +23,7 @@ const createAdmin = async () => {
         first_name: 'System',
         last_name: 'Admin',
         email: adminEmail,
-        password: 'AdminPassword123!',
+        password: adminPassword,
         roles: ['admin'],
         department: 'Management',
         is_first_login: false
