@@ -5,13 +5,13 @@ for (const key of ['MONGODB_URI', 'GMAIL_USER', 'GMAIL_PASS', 'DEMO_USER_EMAIL',
   delete process.env[key];
 
 const { after, before } = require('node:test');
-const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const User = require('../../models/User');
 const Cycle = require('../../models/Cycle');
 const GoalSheet = require('../../models/GoalSheet');
 const Goal = require('../../models/Goal');
+const { signToken } = require('../../utils/token');
 
 const PASSWORD = 'Made-Up-Pass1!';
 const people = {};
@@ -50,12 +50,10 @@ const makeSheet = async (owner, status = 'draft', extra = {}) => {
   return { sheet, goals, cycle };
 };
 
-const tokenFor = (user) => jwt.sign({ id: user._id }, process.env.JWT_SECRET);
-
 // call(user | token | null, 'POST', '/sheets/save', body) → { status, body }
 const call = async (who, method, path, body) => {
   const headers = {};
-  if (who) headers.authorization = `Bearer ${typeof who === 'string' ? who : tokenFor(who)}`;
+  if (who) headers.authorization = `Bearer ${typeof who === 'string' ? who : signToken(who)}`;
   if (body !== undefined && !(body instanceof FormData)) headers['content-type'] = 'application/json';
   const res = await fetch(`${ctx.url}${path}`, {
     method, headers, body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),

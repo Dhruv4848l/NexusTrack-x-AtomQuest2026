@@ -3,6 +3,7 @@ const cors = require('cors');
 const path = require('path');
 
 const app = express();
+app.set('query parser', 'simple'); // keeps ?id[$ne]=... from becoming a database query
 
 // Middleware
 const allowedOrigins = [
