@@ -244,41 +244,35 @@ router.post('/:id/approve', protect, withSheet(canReviewSheet), async (req, res)
 });
 
 // POST /api/sheets/:id/approve-with-edits — manager edits goals inline then locks
-router.post('/:id/approve-with-edits', protect, requireRole('admin', 'manager'), async (req, res) => {
+router.post('/:id/approve-with-edits', protect, withSheet(canReviewSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findById(req.params.id);
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    if (sheet.status !== 'submitted')
-      return res.status(400).json({ message: 'Only submitted sheets can be approved with edits' });
-
     const { edits } = req.body; // Array of { goalId, target?, target_date?, weightage? }
-    if (!edits || !Array.isArray(edits))
-      return res.status(400).json({ message: 'edits array is required' });
+    if (!Array.isArray(edits)) return res.status(400).json({ message: 'edits array is required' });
+    if (req.sheet.status !== 'submitted') return res.status(409).json(WRONG_STATE);
 
-    // Apply each edit
+    // Check everything in memory first. Nothing is written until the whole set is valid.
+    const goals = await Goal.find({ sheet_id: req.sheet._id });
+    const byId = new Map(goals.map((g) => [String(g._id), g]));
     for (const e of edits) {
-      const update = {};
-      if (e.target !== undefined) update.target = e.target;
-      if (e.target_date !== undefined) update.target_date = e.target_date;
-      if (e.weightage !== undefined) update.weightage = e.weightage;
-      if (Object.keys(update).length > 0) {
-        await Goal.findByIdAndUpdate(e.goalId, update);
-      }
+      const goal = byId.get(String(e?.goalId));
+      if (!goal) return res.status(400).json({ message: 'An edited goal does not belong to this sheet' });
+      if (e.target !== undefined) goal.target = e.target;
+      if (e.target_date !== undefined) goal.target_date = e.target_date;
+      if (e.weightage !== undefined) goal.weightage = e.weightage;
+      const invalid = goal.validateSync();
+      if (invalid) return res.status(400).json({ message: invalid.message });
     }
-
-    // Validate totals after edits
-    const goals = await Goal.find({ sheet_id: sheet._id });
-    const total = goals.reduce((s, g) => s + Number(g.weightage), 0);
+    const total = goals.reduce((sum, g) => sum + Number(g.weightage), 0);
     if (Math.abs(total - 100) > 0.01)
       return res.status(400).json({ message: `Total weightage must be 100% after edits (currently ${total}%)` });
-    if (goals.some(g => Number(g.weightage) < 10))
-      return res.status(400).json({ message: 'Each goal must be at least 10%' });
 
-    // Lock the sheet
-    sheet.status = 'approved_locked';
-    sheet.approved_at = new Date();
-    sheet.approved_by = req.user._id;
-    await sheet.save();
+    const sheet = await moveSheet(
+      req.sheet._id,
+      { status: 'submitted' },
+      { status: 'approved_locked', approved_at: new Date(), approved_by: req.user._id }
+    );
+    if (!sheet) return res.status(409).json(WRONG_STATE);
+    await Promise.all(goals.filter((g) => g.isModified()).map((g) => g.save()));
 
     await logAudit(req.user._id, 'approved_with_edits', sheet._id, { editCount: edits.length });
 
