@@ -14,37 +14,6 @@ const fs = require('fs');
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 
-// POST /api/auth/register
-router.post('/register', async (req, res) => {
-  try {
-    const { first_name, last_name, email, password, department, employee_id, roles } = req.body;
-    if (!first_name || !last_name || !email || !password)
-      return res.status(400).json({ message: 'first_name, last_name, email, and password are required' });
-
-    if (!validatePassword(password)) {
-      return res.status(400).json({ message: 'Password does not meet complexity requirements' });
-    }
-
-    const existing = await User.findOne({ email });
-    if (existing) return res.status(409).json({ message: 'Email already registered' });
-
-    const user = await User.create({ 
-      first_name, 
-      last_name, 
-      email, 
-      password, 
-      department: department || null,
-      employee_id: employee_id || null,
-      roles: roles || ['employee'],
-      is_first_login: true // New users must change password
-    });
-    const token = signToken(user);
-    res.status(201).json({ token, user });
-  } catch (err) {
-    sendError(res, err);
-  }
-});
-
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   try {
@@ -73,6 +42,20 @@ router.post('/login', async (req, res) => {
     res.json({ token, user: userData, is_first_login: user.is_first_login, activeRole });
   } catch (err) {
     sendError(res, err);
+  }
+});
+
+// POST /api/auth/demo: signs in one preset employee account, only when DEMO_USER_EMAIL is set
+router.post('/demo', async (_req, res) => {
+  try {
+    const email = process.env.DEMO_USER_EMAIL;
+    const user = email ? await User.findOne({ email }) : null;
+    if (!user || user.roles.length !== 1 || user.roles[0] !== 'employee')
+      return res.status(404).json({ message: 'Demo is not available' });
+    res.json({ token: signToken(user), user, activeRole: 'employee' });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Demo is not available' });
   }
 });
 

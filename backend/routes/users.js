@@ -4,6 +4,10 @@ const User = require('../models/User');
 const AuditLog = require('../models/AuditLog');
 const { protect, requireRole } = require('../middleware/auth');
 const { sendError } = require('../utils/errors');
+const { validatePassword } = require('../utils/validation');
+const { text } = require('../utils/input');
+
+const VALID_ROLES = ['employee', 'manager', 'admin', 'database_admin'];
 
 const logAudit = (actorId, action, entityId, details = {}) =>
   AuditLog.create({ actor_id: actorId, entity: 'user', entity_id: entityId?.toString(), action, details });
@@ -15,6 +19,43 @@ router.get('/', protect, requireRole('admin', 'manager', 'database_admin'), asyn
     res.json(users);
   } catch (err) {
     sendError(res, err);
+  }
+});
+
+// POST /api/users: create a user (admin/dba only)
+router.post('/', protect, requireRole('admin', 'database_admin'), async (req, res) => {
+  try {
+    const first_name = text(req.body.first_name);
+    const last_name = text(req.body.last_name);
+    const email = text(req.body.email);
+    const { password } = req.body;
+    const roles = req.body.roles ?? ['employee'];
+    if (!first_name || !last_name || !email)
+      return res.status(400).json({ message: 'first_name, last_name and email are required' });
+    if (typeof password !== 'string' || !validatePassword(password))
+      return res.status(400).json({ message: 'Password does not meet complexity requirements' });
+    if (!Array.isArray(roles) || !roles.length || !roles.every((r) => VALID_ROLES.includes(r)))
+      return res.status(400).json({ message: 'Invalid role value' });
+    if (await User.exists({ email: email.toLowerCase() }))
+      return res.status(409).json({ message: 'Email already registered' });
+
+    const user = await User.create({
+      first_name,
+      last_name,
+      email,
+      password,
+      roles,
+      department: text(req.body.department),
+      employee_id: text(req.body.employee_id) ?? undefined,
+      is_first_login: true,
+    });
+    await logAudit(req.user._id, 'user_created', user._id, { email: user.email, roles });
+    res.status(201).json(user);
+  } catch (err) {
+    if (err.code === 11000)
+      return res.status(409).json({ message: 'Email or employee ID is already in use' });
+    console.error(err);
+    res.status(500).json({ message: 'Could not create the user' });
   }
 });
 
@@ -59,8 +100,7 @@ router.patch('/:id/roles', protect, requireRole('admin', 'database_admin'), asyn
   try {
     const { roles } = req.body;
     if (!Array.isArray(roles)) return res.status(400).json({ message: 'roles must be an array' });
-    const validRoles = ['employee', 'manager', 'admin', 'database_admin'];
-    if (!roles.every((r) => validRoles.includes(r)))
+    if (!roles.every((r) => VALID_ROLES.includes(r)))
       return res.status(400).json({ message: 'Invalid role value' });
 
     const user = await User.findByIdAndUpdate(req.params.id, { roles }, { new: true }).select('-password');
