@@ -2,12 +2,13 @@ const express = require('express');
 const router = express.Router();
 const Achievement = require('../models/Achievement');
 const Goal = require('../models/Goal');
-const GoalSheet = require('../models/GoalSheet');
 const Comment = require('../models/Comment');
 const AuditLog = require('../models/AuditLog');
 const { computeScore } = require('../utils/scoreEngine');
-const { protect, requireRole } = require('../middleware/auth');
+const { protect } = require('../middleware/auth');
 const { sendError } = require('../utils/errors');
+const { isOwner, canReadSheet, canReviewSheet, loadSheet, loadSheetOfGoal } = require('../utils/access');
+const { isId, text } = require('../utils/input');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
@@ -38,12 +39,17 @@ const upload = multer({
 const logAudit = (actorId, action, entityId, details = {}) =>
   AuditLog.create({ actor_id: actorId, entity: 'achievement', entity_id: entityId?.toString(), action, details });
 
+const QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
+
 // GET /api/achievements?goalId=... — get achievements for a goal
 router.get('/', protect, async (req, res) => {
   try {
     const { goalId } = req.query;
     if (!goalId) return res.status(400).json({ message: 'goalId query param required' });
-    const achievements = await Achievement.find({ goal_id: goalId }).sort({ quarter: 1 });
+    const { goal, sheet } = await loadSheetOfGoal(goalId);
+    if (!sheet) return res.status(404).json({ message: 'Goal not found' });
+    if (!(await canReadSheet(req.user, sheet))) return res.status(403).json({ message: 'Forbidden' });
+    const achievements = await Achievement.find({ goal_id: goal._id }).sort({ quarter: 1 });
     res.json(achievements);
   } catch (err) {
     sendError(res, err);
@@ -53,7 +59,10 @@ router.get('/', protect, async (req, res) => {
 // GET /api/achievements/sheet/:sheetId — get all achievements for all goals in a sheet
 router.get('/sheet/:sheetId', protect, async (req, res) => {
   try {
-    const goals = await Goal.find({ sheet_id: req.params.sheetId }).select('_id');
+    const sheet = await loadSheet(req.params.sheetId);
+    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    if (!(await canReadSheet(req.user, sheet))) return res.status(403).json({ message: 'Forbidden' });
+    const goals = await Goal.find({ sheet_id: sheet._id }).select('_id');
     const goalIds = goals.map((g) => g._id);
     const achievements = await Achievement.find({ goal_id: { $in: goalIds } });
     res.json(achievements);
@@ -68,13 +77,14 @@ router.post('/upsert', protect, async (req, res) => {
     const { goalId, quarter, actualValue, actualDate, status, notes } = req.body;
     if (!goalId || !quarter || !status)
       return res.status(400).json({ message: 'goalId, quarter, and status are required' });
+    // Any other value would skip the check-in window below
+    if (!QUARTERS.includes(quarter))
+      return res.status(400).json({ message: 'quarter must be Q1, Q2, Q3 or Q4' });
 
     // Verify goal ownership and sheet status
-    const goal = await Goal.findById(goalId).populate({ path: 'sheet_id', select: 'owner_id status cycle_id' });
-    if (!goal) return res.status(404).json({ message: 'Goal not found' });
-
-    const sheet = goal.sheet_id;
-    if (sheet.owner_id.toString() !== req.user._id.toString())
+    const { goal, sheet } = await loadSheetOfGoal(goalId);
+    if (!sheet) return res.status(404).json({ message: 'Goal not found' });
+    if (!isOwner(req.user, sheet))
       return res.status(403).json({ message: 'Forbidden — not your goal' });
     if (!['approved_locked', 'completed'].includes(sheet.status))
       return res.status(400).json({ message: 'Sheet must be approved before logging actuals' });
@@ -110,7 +120,7 @@ router.post('/upsert', protect, async (req, res) => {
     });
 
     const achievement = await Achievement.findOneAndUpdate(
-      { goal_id: goalId, quarter },
+      { goal_id: goal._id, quarter },
       {
         actual_value: actualValue ?? null,
         actual_date: actualDate ?? null,
@@ -156,19 +166,23 @@ router.post('/upsert', protect, async (req, res) => {
   }
 });
 
-// POST /api/achievements/comment — manager adds check-in comment
-router.post('/comment', protect, requireRole('admin', 'manager'), async (req, res) => {
+// POST /api/achievements/comment — the owner's manager or an admin adds check-in comment
+router.post('/comment', protect, async (req, res) => {
   try {
-    const { goalId, quarter, comment } = req.body;
-    if (!goalId || !quarter || !comment?.trim())
+    const { goalId, quarter } = req.body;
+    const comment = text(req.body.comment);
+    if (!goalId || !QUARTERS.includes(quarter) || !comment)
       return res.status(400).json({ message: 'goalId, quarter, and comment are required' });
+    const { goal, sheet } = await loadSheetOfGoal(goalId);
+    if (!sheet) return res.status(404).json({ message: 'Goal not found' });
+    if (!(await canReviewSheet(req.user, sheet))) return res.status(403).json({ message: 'Forbidden' });
 
     const newComment = await Comment.create({
       type: 'checkin',
       manager_id: req.user._id,
-      goal_id: goalId,
+      goal_id: goal._id,
       quarter,
-      comment: comment.trim(),
+      comment,
     });
     res.status(201).json(newComment);
   } catch (err) {
@@ -181,7 +195,10 @@ router.get('/comments', protect, async (req, res) => {
   try {
     const { goalId, quarter } = req.query;
     if (!goalId) return res.status(400).json({ message: 'goalId is required' });
-    const filter = { type: 'checkin', goal_id: goalId };
+    const { goal, sheet } = await loadSheetOfGoal(goalId);
+    if (!sheet) return res.status(404).json({ message: 'Goal not found' });
+    if (!(await canReadSheet(req.user, sheet))) return res.status(403).json({ message: 'Forbidden' });
+    const filter = { type: 'checkin', goal_id: goal._id };
     if (quarter) filter.quarter = quarter;
     const comments = await Comment.find(filter)
       .populate('manager_id', 'first_name last_name')
@@ -192,13 +209,25 @@ router.get('/comments', protect, async (req, res) => {
   }
 });
 
+// Loads the check-in into req.achievement if the user owns it. Runs before the upload, so a refused file is never saved.
+const withOwnAchievement = async (req, res, next) => {
+  try {
+    const achievement = isId(req.params.id) ? await Achievement.findById(req.params.id) : null;
+    const { sheet } = await loadSheetOfGoal(String(achievement?.goal_id));
+    if (!sheet) return res.status(404).json({ message: 'Achievement entry not found' });
+    if (!isOwner(req.user, sheet)) return res.status(403).json({ message: 'Forbidden' });
+    req.achievement = achievement;
+    next();
+  } catch (err) {
+    sendError(res, err);
+  }
+};
+
 // POST /api/achievements/:id/proof — upload proof
-router.post('/:id/proof', protect, upload.single('file'), async (req, res) => {
+router.post('/:id/proof', protect, withOwnAchievement, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
-    const ach = await Achievement.findById(req.params.id);
-    if (!ach) return res.status(404).json({ message: 'Achievement entry not found' });
-    
+    const ach = req.achievement;
     ach.proof_url = `/uploads/${req.file.filename}`;
     ach.proof_name = req.file.originalname;
     await ach.save();

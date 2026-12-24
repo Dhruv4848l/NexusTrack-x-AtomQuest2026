@@ -1,6 +1,5 @@
 const express = require('express');
 const router = express.Router();
-const mongoose = require('mongoose');
 const GoalSheet = require('../models/GoalSheet');
 const Goal = require('../models/Goal');
 const User = require('../models/User');
@@ -9,10 +8,25 @@ const AuditLog = require('../models/AuditLog');
 const Comment = require('../models/Comment');
 const { protect, requireRole } = require('../middleware/auth');
 const { sendError } = require('../utils/errors');
+const { canReadSheet, loadSheet } = require('../utils/access');
+const { isId } = require('../utils/input');
 const { sendNotification } = require('../utils/notificationService');
 
 const logAudit = (actorId, action, entityId, details = {}) =>
   AuditLog.create({ actor_id: actorId, entity: 'goal_sheet', entity_id: entityId?.toString(), action, details });
+
+// Loads the sheet into req.sheet, or stops with 404/403.
+const withSheet = (allowed) => async (req, res, next) => {
+  try {
+    const sheet = await loadSheet(req.params.id);
+    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
+    if (!(await allowed(req.user, sheet))) return res.status(403).json({ message: 'Forbidden' });
+    req.sheet = sheet;
+    next();
+  } catch (err) {
+    sendError(res, err);
+  }
+};
 
 // GET /api/sheets — get own sheets (or all for admin/manager)
 router.get('/', protect, async (req, res) => {
@@ -49,7 +63,7 @@ router.get('/', protect, async (req, res) => {
 router.get('/my', protect, async (req, res) => {
   try {
     const { cycleId } = req.query;
-    if (!cycleId) return res.status(400).json({ message: 'cycleId query param required' });
+    if (!isId(cycleId)) return res.status(400).json({ message: 'cycleId query param required' });
     const sheet = await GoalSheet.findOne({ owner_id: req.user._id, cycle_id: cycleId })
       .populate('cycle_id', 'name is_active phase1_open phase1_close q1_open q1_close q2_open q2_close q3_open q3_close q4_open q4_close')
       .populate('approved_by', 'first_name last_name');
@@ -60,17 +74,13 @@ router.get('/my', protect, async (req, res) => {
 });
 
 // GET /api/sheets/:id — get single sheet with goals
-router.get('/:id', protect, async (req, res) => {
+router.get('/:id', protect, withSheet(canReadSheet), async (req, res) => {
   try {
-    const sheet = await GoalSheet.findById(req.params.id)
-      .populate('owner_id', 'first_name last_name email department manager_id')
-      .populate('cycle_id', 'name is_active phase1_open phase1_close q1_open q1_close q2_open q2_close q3_open q3_close q4_open q4_close')
-      .populate('approved_by', 'first_name last_name');
-    if (!sheet) return res.status(404).json({ message: 'Sheet not found' });
-    // Only owner, manager, or admin can view
-    const isOwner = String(sheet.owner_id?._id) === String(req.user._id);
-    const isPrivileged = req.user.roles.some((r) => ['admin', 'manager'].includes(r));
-    if (!isOwner && !isPrivileged) return res.status(403).json({ message: 'Forbidden' });
+    const sheet = await req.sheet.populate([
+      { path: 'owner_id', select: 'first_name last_name email department manager_id' },
+      { path: 'cycle_id', select: 'name is_active phase1_open phase1_close q1_open q1_close q2_open q2_close q3_open q3_close q4_open q4_close' },
+      { path: 'approved_by', select: 'first_name last_name' },
+    ]);
 
     const goals = await Goal.find({ sheet_id: sheet._id }).sort({ position: 1 });
     res.json({ sheet, goals });
@@ -356,9 +366,9 @@ router.post('/:id/unlock', protect, requireRole('admin'), async (req, res) => {
 });
 
 // GET /api/sheets/:id/comments — get return comments
-router.get('/:id/comments', protect, async (req, res) => {
+router.get('/:id/comments', protect, withSheet(canReadSheet), async (req, res) => {
   try {
-    const comments = await Comment.find({ type: 'return', sheet_id: req.params.id })
+    const comments = await Comment.find({ type: 'return', sheet_id: req.sheet._id })
       .populate('manager_id', 'first_name last_name')
       .sort({ createdAt: -1 });
     res.json(comments);
