@@ -9,26 +9,30 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as LoginRouteImport } from './routes/login'
-import { Route as FirstLoginRouteImport } from './routes/first-login'
-import { Route as AppRouteImport } from './routes/_app'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as AppReportsRouteImport } from './routes/_app/reports'
-import { Route as AppProfileRouteImport } from './routes/_app/profile'
-import { Route as AppGoalsRouteImport } from './routes/_app/goals'
-import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
+import { Route as AppRouteImport } from './routes/_app'
+import { Route as FirstLoginRouteImport } from './routes/first-login'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppCheckinsRouteImport } from './routes/_app/checkins'
-import { Route as AppGoalsReviewRouteImport } from './routes/_app/goals_.review'
-import { Route as AppCheckinsTeamRouteImport } from './routes/_app/checkins_.team'
-import { Route as AppAdminUsersRouteImport } from './routes/_app/admin/users'
-import { Route as AppAdminSharedGoalsRouteImport } from './routes/_app/admin/shared-goals'
-import { Route as AppAdminCyclesRouteImport } from './routes/_app/admin/cycles'
-import { Route as AppAdminCompletionRouteImport } from './routes/_app/admin/completion'
+import { Route as AppDashboardRouteImport } from './routes/_app/dashboard'
+import { Route as AppGoalsRouteImport } from './routes/_app/goals'
+import { Route as AppProfileRouteImport } from './routes/_app/profile'
+import { Route as AppReportsRouteImport } from './routes/_app/reports'
 import { Route as AppAdminAuditRouteImport } from './routes/_app/admin/audit'
+import { Route as AppAdminCompletionRouteImport } from './routes/_app/admin/completion'
+import { Route as AppAdminCyclesRouteImport } from './routes/_app/admin/cycles'
+import { Route as AppAdminSharedGoalsRouteImport } from './routes/_app/admin/shared-goals'
+import { Route as AppAdminUsersRouteImport } from './routes/_app/admin/users'
+import { Route as AppCheckinsTeamRouteImport } from './routes/_app/checkins_.team'
+import { Route as AppGoalsReviewRouteImport } from './routes/_app/goals_.review'
 
-const LoginRoute = LoginRouteImport.update({
-  id: '/login',
-  path: '/login',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AppRoute = AppRouteImport.update({
+  id: '/_app',
   getParentRoute: () => rootRouteImport,
 } as any)
 const FirstLoginRoute = FirstLoginRouteImport.update({
@@ -36,28 +40,14 @@ const FirstLoginRoute = FirstLoginRouteImport.update({
   path: '/first-login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppRoute = AppRouteImport.update({
-  id: '/_app',
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AppReportsRoute = AppReportsRouteImport.update({
-  id: '/reports',
-  path: '/reports',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppProfileRoute = AppProfileRouteImport.update({
-  id: '/profile',
-  path: '/profile',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppGoalsRoute = AppGoalsRouteImport.update({
-  id: '/goals',
-  path: '/goals',
+const AppCheckinsRoute = AppCheckinsRouteImport.update({
+  id: '/checkins',
+  path: '/checkins',
   getParentRoute: () => AppRoute,
 } as any)
 const AppDashboardRoute = AppDashboardRouteImport.update({
@@ -65,34 +55,24 @@ const AppDashboardRoute = AppDashboardRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCheckinsRoute = AppCheckinsRouteImport.update({
-  id: '/checkins',
-  path: '/checkins',
+const AppGoalsRoute = AppGoalsRouteImport.update({
+  id: '/goals',
+  path: '/goals',
   getParentRoute: () => AppRoute,
 } as any)
-const AppGoalsReviewRoute = AppGoalsReviewRouteImport.update({
-  id: '/goals_/review',
-  path: '/goals/review',
+const AppProfileRoute = AppProfileRouteImport.update({
+  id: '/profile',
+  path: '/profile',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCheckinsTeamRoute = AppCheckinsTeamRouteImport.update({
-  id: '/checkins_/team',
-  path: '/checkins/team',
+const AppReportsRoute = AppReportsRouteImport.update({
+  id: '/reports',
+  path: '/reports',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAdminUsersRoute = AppAdminUsersRouteImport.update({
-  id: '/admin/users',
-  path: '/admin/users',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAdminSharedGoalsRoute = AppAdminSharedGoalsRouteImport.update({
-  id: '/admin/shared-goals',
-  path: '/admin/shared-goals',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAdminCyclesRoute = AppAdminCyclesRouteImport.update({
-  id: '/admin/cycles',
-  path: '/admin/cycles',
+const AppAdminAuditRoute = AppAdminAuditRouteImport.update({
+  id: '/admin/audit',
+  path: '/admin/audit',
   getParentRoute: () => AppRoute,
 } as any)
 const AppAdminCompletionRoute = AppAdminCompletionRouteImport.update({
@@ -100,9 +80,29 @@ const AppAdminCompletionRoute = AppAdminCompletionRouteImport.update({
   path: '/admin/completion',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAdminAuditRoute = AppAdminAuditRouteImport.update({
-  id: '/admin/audit',
-  path: '/admin/audit',
+const AppAdminCyclesRoute = AppAdminCyclesRouteImport.update({
+  id: '/admin/cycles',
+  path: '/admin/cycles',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdminSharedGoalsRoute = AppAdminSharedGoalsRouteImport.update({
+  id: '/admin/shared-goals',
+  path: '/admin/shared-goals',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAdminUsersRoute = AppAdminUsersRouteImport.update({
+  id: '/admin/users',
+  path: '/admin/users',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCheckinsTeamRoute = AppCheckinsTeamRouteImport.update({
+  id: '/checkins_/team',
+  path: '/checkins/team',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppGoalsReviewRoute = AppGoalsReviewRouteImport.update({
+  id: '/goals_/review',
+  path: '/goals/review',
   getParentRoute: () => AppRoute,
 } as any)
 
@@ -223,18 +223,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof LoginRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/first-login': {
-      id: '/first-login'
-      path: '/first-login'
-      fullPath: '/first-login'
-      preLoaderRoute: typeof FirstLoginRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_app': {
@@ -244,32 +237,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/first-login': {
+      id: '/first-login'
+      path: '/first-login'
+      fullPath: '/first-login'
+      preLoaderRoute: typeof FirstLoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_app/reports': {
-      id: '/_app/reports'
-      path: '/reports'
-      fullPath: '/reports'
-      preLoaderRoute: typeof AppReportsRouteImport
-      parentRoute: typeof AppRoute
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
     }
-    '/_app/profile': {
-      id: '/_app/profile'
-      path: '/profile'
-      fullPath: '/profile'
-      preLoaderRoute: typeof AppProfileRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/goals': {
-      id: '/_app/goals'
-      path: '/goals'
-      fullPath: '/goals'
-      preLoaderRoute: typeof AppGoalsRouteImport
+    '/_app/checkins': {
+      id: '/_app/checkins'
+      path: '/checkins'
+      fullPath: '/checkins'
+      preLoaderRoute: typeof AppCheckinsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/dashboard': {
@@ -279,46 +265,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppDashboardRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/checkins': {
-      id: '/_app/checkins'
-      path: '/checkins'
-      fullPath: '/checkins'
-      preLoaderRoute: typeof AppCheckinsRouteImport
+    '/_app/goals': {
+      id: '/_app/goals'
+      path: '/goals'
+      fullPath: '/goals'
+      preLoaderRoute: typeof AppGoalsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/goals_/review': {
-      id: '/_app/goals_/review'
-      path: '/goals/review'
-      fullPath: '/goals/review'
-      preLoaderRoute: typeof AppGoalsReviewRouteImport
+    '/_app/profile': {
+      id: '/_app/profile'
+      path: '/profile'
+      fullPath: '/profile'
+      preLoaderRoute: typeof AppProfileRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/checkins_/team': {
-      id: '/_app/checkins_/team'
-      path: '/checkins/team'
-      fullPath: '/checkins/team'
-      preLoaderRoute: typeof AppCheckinsTeamRouteImport
+    '/_app/reports': {
+      id: '/_app/reports'
+      path: '/reports'
+      fullPath: '/reports'
+      preLoaderRoute: typeof AppReportsRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/admin/users': {
-      id: '/_app/admin/users'
-      path: '/admin/users'
-      fullPath: '/admin/users'
-      preLoaderRoute: typeof AppAdminUsersRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/admin/shared-goals': {
-      id: '/_app/admin/shared-goals'
-      path: '/admin/shared-goals'
-      fullPath: '/admin/shared-goals'
-      preLoaderRoute: typeof AppAdminSharedGoalsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/_app/admin/cycles': {
-      id: '/_app/admin/cycles'
-      path: '/admin/cycles'
-      fullPath: '/admin/cycles'
-      preLoaderRoute: typeof AppAdminCyclesRouteImport
+    '/_app/admin/audit': {
+      id: '/_app/admin/audit'
+      path: '/admin/audit'
+      fullPath: '/admin/audit'
+      preLoaderRoute: typeof AppAdminAuditRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/admin/completion': {
@@ -328,11 +300,39 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppAdminCompletionRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/admin/audit': {
-      id: '/_app/admin/audit'
-      path: '/admin/audit'
-      fullPath: '/admin/audit'
-      preLoaderRoute: typeof AppAdminAuditRouteImport
+    '/_app/admin/cycles': {
+      id: '/_app/admin/cycles'
+      path: '/admin/cycles'
+      fullPath: '/admin/cycles'
+      preLoaderRoute: typeof AppAdminCyclesRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/admin/shared-goals': {
+      id: '/_app/admin/shared-goals'
+      path: '/admin/shared-goals'
+      fullPath: '/admin/shared-goals'
+      preLoaderRoute: typeof AppAdminSharedGoalsRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/admin/users': {
+      id: '/_app/admin/users'
+      path: '/admin/users'
+      fullPath: '/admin/users'
+      preLoaderRoute: typeof AppAdminUsersRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/checkins_/team': {
+      id: '/_app/checkins_/team'
+      path: '/checkins/team'
+      fullPath: '/checkins/team'
+      preLoaderRoute: typeof AppCheckinsTeamRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/goals_/review': {
+      id: '/_app/goals_/review'
+      path: '/goals/review'
+      fullPath: '/goals/review'
+      preLoaderRoute: typeof AppGoalsReviewRouteImport
       parentRoute: typeof AppRoute
     }
   }
