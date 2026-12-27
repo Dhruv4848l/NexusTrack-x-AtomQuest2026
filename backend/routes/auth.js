@@ -79,7 +79,7 @@ router.post('/change-password', protect, async (req, res) => {
 
     const user = await User.findById(req.user._id).select('+password');
     if (!user || !(await user.matchPassword(currentPassword)))
-      return res.status(401).json({ message: 'Incorrect current password' });
+      return res.status(400).json({ message: 'Incorrect current password' }); // not 401: the session is still valid
 
     user.password = newPassword;
     user.is_first_login = false;
@@ -209,7 +209,7 @@ const upload = multer({
     if (file.mimetype.startsWith('image/')) {
       cb(null, true);
     } else {
-      cb(new Error('Only images are allowed'));
+      cb(Object.assign(new Error('Only images are allowed'), { status: 400 }));
     }
   }
 });

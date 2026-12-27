@@ -9,6 +9,10 @@ const { text } = require('../utils/input');
 
 const VALID_ROLES = ['employee', 'manager', 'admin', 'database_admin'];
 
+// Only an admin can hand out the admin role. A database admin manages every other role.
+const mayGrant = (user, roles) => user.roles.includes('admin') || !roles.includes('admin');
+const ADMIN_ONLY = { message: 'Only an admin can give the admin role' };
+
 const logAudit = (actorId, action, entityId, details = {}) =>
   AuditLog.create({ actor_id: actorId, entity: 'user', entity_id: entityId?.toString(), action, details });
 
@@ -36,6 +40,7 @@ router.post('/', protect, requireRole('admin', 'database_admin'), async (req, re
       return res.status(400).json({ message: 'Password does not meet complexity requirements' });
     if (!Array.isArray(roles) || !roles.length || !roles.every((r) => VALID_ROLES.includes(r)))
       return res.status(400).json({ message: 'Invalid role value' });
+    if (!mayGrant(req.user, roles)) return res.status(403).json(ADMIN_ONLY);
     if (await User.exists({ email: email.toLowerCase() }))
       return res.status(409).json({ message: 'Email already registered' });
 
@@ -102,6 +107,7 @@ router.patch('/:id/roles', protect, requireRole('admin', 'database_admin'), asyn
     if (!Array.isArray(roles)) return res.status(400).json({ message: 'roles must be an array' });
     if (!roles.every((r) => VALID_ROLES.includes(r)))
       return res.status(400).json({ message: 'Invalid role value' });
+    if (!mayGrant(req.user, roles)) return res.status(403).json(ADMIN_ONLY);
 
     const user = await User.findByIdAndUpdate(req.params.id, { roles }, { new: true }).select('-password');
     if (!user) return res.status(404).json({ message: 'User not found' });

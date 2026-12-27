@@ -29,7 +29,7 @@ const upload = multer({
   fileFilter: (req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase();
     if (ext !== '.pdf' && ext !== '.docx') {
-      return cb(new Error('Only .pdf and .docx are allowed'));
+      return cb(Object.assign(new Error('Only .pdf and .docx are allowed'), { status: 400 }));
     }
     cb(null, true);
   },
