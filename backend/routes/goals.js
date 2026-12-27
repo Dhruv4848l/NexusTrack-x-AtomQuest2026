@@ -41,7 +41,9 @@ router.post('/push-shared', protect, requireRole('admin', 'manager'), async (req
     if ((await User.countDocuments(allowed)) !== recipients.length)
       return res.status(403).json({ message: 'You can only push goals to your own team' });
 
+    // Every copy stores the id of the first one. That link is how check-ins find the other copies.
     let pushed = 0;
+    let parentId = null;
     for (const ownerId of recipients) {
       // Find or create draft sheet for the employee
       const sheet = await GoalSheet.findOrCreate(ownerId, cycleId);
@@ -50,7 +52,7 @@ router.post('/push-shared', protect, requireRole('admin', 'manager'), async (req
       const count = await Goal.countDocuments({ sheet_id: sheet._id });
       if (count >= 8) continue;
 
-      const newGoal = await Goal.create({
+      const newGoal = new Goal({
         sheet_id: sheet._id,
         thrust_area,
         title,
@@ -62,11 +64,9 @@ router.post('/push-shared', protect, requireRole('admin', 'manager'), async (req
         position: count,
       });
 
-      // Mark as shared goal — link back to itself as parent (manager can set actual parent_id later)
-      // For now store the first created goal id as shared_parent_id for subsequent pushes
-      if (pushed === 0) {
-        await Goal.findByIdAndUpdate(newGoal._id, { shared_parent_id: newGoal._id });
-      }
+      parentId ??= newGoal._id;
+      newGoal.shared_parent_id = parentId;
+      await newGoal.save();
       pushed++;
     }
 

@@ -41,18 +41,21 @@ test('saving keeps goal ids, check-ins and shared links; adds new goals; removes
   const { sheet, goals, cycle } = await makeSheet(people.emp1);
   const parent = new mongoose.Types.ObjectId();
   await Goal.updateOne({ _id: goals[0]._id }, { shared_parent_id: parent });
+  await Achievement.create({ goal_id: goals[1]._id, quarter: 'Q1' });
   await Achievement.create({ goal_id: goals[0]._id, quarter: 'Q1' });
   const res = await call(people.emp1, 'POST', '/sheets/save', {
     sheetId: sheet._id, cycleId: cycle._id,
-    goals: [{ ...goal('Renamed', 40), _id: goals[0]._id }, goal('New', 60)],
+    goals: [{ ...goal('One', 40), _id: goals[0]._id }, goal('New', 60)],
   });
   assert.equal(res.status, 200);
   const saved = await Goal.find({ sheet_id: sheet._id }).sort({ position: 1 });
-  assert.deepEqual(saved.map((g) => g.title), ['Renamed', 'New']);
+  assert.deepEqual(saved.map((g) => g.title), ['One', 'New']);
   assert.equal(String(saved[0]._id), String(goals[0]._id));
   assert.equal(String(saved[0].shared_parent_id), String(parent));
   assert.ok(saved[1].createdAt && saved[1].updatedAt);
+  assert.equal(saved[0].weightage, 40);
   assert.equal(await Achievement.countDocuments({ goal_id: saved[0]._id }), 1);
+  assert.equal(await Achievement.countDocuments({ goal_id: goals[1]._id }), 0);
 });
 
 test('a goal id from another sheet is not taken over by a save', async () => {
