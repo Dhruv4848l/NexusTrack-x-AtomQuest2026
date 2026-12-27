@@ -70,6 +70,9 @@ app.use('/api/audit', require('./routes/audit'));
 
 // Global error handler
 app.use((err, _req, res, _next) => {
+  // A file that is too big, a wrong file type or broken JSON is the sender's mistake, not a server error
+  const status = err.name === 'MulterError' ? 400 : err.status;
+  if (status >= 400 && status < 500) return res.status(status).json({ message: err.message });
   console.error(err.stack);
   res.status(500).json({ message: err.message || 'Internal server error' });
 });

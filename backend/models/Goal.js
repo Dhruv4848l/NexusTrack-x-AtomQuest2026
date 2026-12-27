@@ -17,4 +17,7 @@ const goalSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Check-ins look up the other copies of a shared goal by this field
+goalSchema.index({ shared_parent_id: 1 });
+
 module.exports = mongoose.model('Goal', goalSchema);

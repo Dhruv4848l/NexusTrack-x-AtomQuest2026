@@ -28,10 +28,14 @@ router.get('/active', protect, async (req, res) => {
   }
 });
 
+// Only one cycle can be active, so opening one closes the others.
+const closeOthers = (cycle) => Cycle.updateMany({ _id: { $ne: cycle._id } }, { is_active: false });
+
 // POST /api/cycles — create new cycle (admin only)
 router.post('/', protect, requireRole('admin'), async (req, res) => {
   try {
     const cycle = await Cycle.create({ ...req.body });
+    if (cycle.is_active) await closeOthers(cycle);
     await logAudit(req.user._id, 'created', cycle._id, { name: cycle.name });
     res.status(201).json(cycle);
   } catch (err) {
@@ -44,6 +48,7 @@ router.patch('/:id', protect, requireRole('admin'), async (req, res) => {
   try {
     const cycle = await Cycle.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
     if (!cycle) return res.status(404).json({ message: 'Cycle not found' });
+    if (cycle.is_active) await closeOthers(cycle);
     await logAudit(req.user._id, 'updated', cycle._id, req.body);
     res.json(cycle);
   } catch (err) {
@@ -55,12 +60,9 @@ router.patch('/:id', protect, requireRole('admin'), async (req, res) => {
 router.patch('/:id/activate', protect, requireRole('admin'), async (req, res) => {
   try {
     const { active } = req.body;
-    if (active) {
-      // Deactivate all others first
-      await Cycle.updateMany({ _id: { $ne: req.params.id } }, { is_active: false });
-    }
     const cycle = await Cycle.findByIdAndUpdate(req.params.id, { is_active: active }, { new: true });
     if (!cycle) return res.status(404).json({ message: 'Cycle not found' });
+    if (cycle.is_active) await closeOthers(cycle);
     await logAudit(req.user._id, active ? 'activated' : 'closed', cycle._id, {});
     res.json(cycle);
   } catch (err) {

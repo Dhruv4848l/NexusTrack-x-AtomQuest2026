@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Cycle = require('../models/Cycle');
 const AuditLog = require('../models/AuditLog');
 const Comment = require('../models/Comment');
+const Achievement = require('../models/Achievement');
 const { protect, requireRole } = require('../middleware/auth');
 const { sendError } = require('../utils/errors');
 const { canReadSheet, canReviewSheet, isOwner, loadSheet } = require('../utils/access');
@@ -30,6 +31,9 @@ const withSheet = (allowed) => async (req, res, next) => {
 
 // The owner can change goals only while the sheet is in one of these states.
 const EDITABLE = ['draft', 'returned'];
+
+// On a shared goal the owner can change only the weightage. These fields keep their saved values.
+const SHARED_FIELDS = ['thrust_area', 'title', 'description', 'uom_type', 'target', 'target_date'];
 
 // Changes the sheet only if it is still in the expected state. Returns null if someone else got there first.
 const moveSheet = (id, from, changes) =>
@@ -132,7 +136,7 @@ router.post('/save', protect, async (req, res) => {
     const newGoals = goals.map((g, i) => {
       const old = oldById.get(String(g?._id));
       oldById.delete(String(g?._id));
-      return new Goal({
+      const goal = new Goal({
         ...(old && { _id: old._id }),
         sheet_id: sheet._id,
         thrust_area: g?.thrust_area,
@@ -145,7 +149,15 @@ router.post('/save', protect, async (req, res) => {
         position: i,
         shared_parent_id: old?.shared_parent_id ?? null,
       });
+      if (old?.shared_parent_id) for (const field of SHARED_FIELDS) goal[field] = old[field];
+      return goal;
     });
+
+    // Whatever is left in oldById was removed by the user
+    const removed = [...oldById.values()];
+    if (removed.some((g) => g.shared_parent_id))
+      return res.status(400).json({ message: 'A shared goal cannot be removed. Refresh the page and try again.' });
+    const removedIds = removed.map((g) => g._id);
 
     // Check every goal before writing, so a bad one never costs the user the saved ones
     for (const [i, goal] of newGoals.entries()) {
@@ -160,9 +172,11 @@ router.post('/save', protect, async (req, res) => {
         const { _id, ...fields } = goal.toObject();
         return { updateOne: { filter: { _id }, update: { $set: fields }, upsert: true } };
       }),
-      // Whatever is left in oldById was removed by the user
-      { deleteMany: { filter: { _id: { $in: [...oldById.values()].map((g) => g._id) } } } },
+      { deleteMany: { filter: { _id: { $in: removedIds } } } },
     ]);
+    // Check-ins and comments of a removed goal can no longer be opened, so they go too
+    await Achievement.deleteMany({ goal_id: { $in: removedIds } });
+    await Comment.deleteMany({ goal_id: { $in: removedIds } });
 
     if (submit) {
       const submitted = await moveSheet(

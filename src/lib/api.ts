@@ -7,6 +7,9 @@ const api = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+// Uploaded files are served next to the API, not under /api
+export const fileUrl = (path: string) => API_BASE.replace(/\/api\/?$/, "") + path;
+
 // Attach JWT token from localStorage to every request
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem("aq_token");
@@ -14,11 +17,11 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// If 401, clear token and redirect to login
+// If 401, clear token and redirect to login. A refused login also gives 401, and that page shows the message itself.
 api.interceptors.response.use(
   (res) => res,
   (err) => {
-    if (err.response?.status === 401) {
+    if (err.response?.status === 401 && err.config?.url !== "/auth/login") {
       localStorage.removeItem("aq_token");
       window.location.href = "/login";
     }

@@ -345,7 +345,7 @@ Employee Profile (Upload Image + Personal Email)
 |---------|----------|---------|-------|----------------|
 | Create Users | ❌ | ❌ | ✅ | ✅ |
 | Assign Managers | ❌ | ❌ | ✅ | ✅ |
-| Set Roles | ❌ | ❌ | ✅ | ✅ |
+| Set Roles | ❌ | ❌ | ✅ | ✅ (except the admin role) |
 | Create Goals | ✅ | ✅ | ✅ | ❌ |
 | Submit Goals | ✅ | ✅ | ❌ | ❌ |
 | Approve Goals | ❌ | ✅ | ✅ | ❌ |

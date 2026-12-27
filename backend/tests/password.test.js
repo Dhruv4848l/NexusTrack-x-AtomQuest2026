@@ -112,3 +112,8 @@ test('two password changes at once leave only one working session', async () => 
   const alive = await Promise.all(tokens.map((t) => call(t, 'GET', '/auth/me')));
   assert.equal(alive.filter((r) => r.status === 200).length, 1);
 });
+
+test('a wrong current password is a 400, because a 401 would sign the user out', async () => {
+  const body = { currentPassword: 'Wrong-Pass9!', newPassword: 'Another-Pass2!', repeatPassword: 'Another-Pass2!' };
+  assert.equal((await call(people.emp1, 'POST', '/auth/change-password', body)).status, 400);
+});

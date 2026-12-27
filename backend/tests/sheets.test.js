@@ -1,8 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { call, makeSheet, people } = require('./support/setup');
+const { call, goal, makeCycle, makeSheet, people } = require('./support/setup');
 const AuditLog = require('../models/AuditLog');
 const GoalSheet = require('../models/GoalSheet');
+const Goal = require('../models/Goal');
+const Achievement = require('../models/Achievement');
+const Cycle = require('../models/Cycle');
 
 const REASON = 'Please rework the second goal.';
 const act = (who, sheet, action, body = {}) => call(who, 'POST', `/sheets/${sheet._id}/${action}`, body);
@@ -74,7 +77,6 @@ test('an admin unlock returns the sheet to draft and closes an open edit request
   assert.equal(done.is_edit_requested, false);
 });
 
-const Goal = require('../models/Goal');
 const goalValues = async (sheet) =>
   (await Goal.find({ sheet_id: sheet._id }).sort({ position: 1 })).map((g) => [g.target, g.weightage]);
 
@@ -134,4 +136,60 @@ test('a save needs valid ids, a list of goals and the owner', async () => {
     assert.equal((await save(people.emp1, body)).status, 400, JSON.stringify(body));
   assert.equal((await save(people.emp2, {})).status, 403);
   assert.deepEqual(await goalValues(sheet), [[10, 50], [10, 50]]);
+});
+
+// Pushes one goal to both employees of managerA and returns each copy with its owner.
+const pushShared = async () => {
+  const cycle = await makeCycle('Shared goals');
+  const body = { ...goal('Team KPI'), cycleId: cycle._id, ownerIds: [people.emp1._id, people.emp2._id], defaultWeightage: 100 };
+  assert.equal((await call(people.managerA, 'POST', '/goals/push-shared', body)).body.pushed, 2);
+  const copies = [];
+  for (const owner of [people.emp1, people.emp2]) {
+    const sheet = await GoalSheet.findOne({ owner_id: owner._id, cycle_id: cycle._id });
+    copies.push({ owner, sheet, goal: await Goal.findOne({ sheet_id: sheet._id }) });
+  }
+  return { cycle, copies };
+};
+
+test('a check-in on any copy of a shared goal reaches the other copies, and each owner keeps their notes', async () => {
+  const { cycle, copies } = await pushShared();
+  await GoalSheet.updateMany({ cycle_id: cycle._id }, { status: 'approved_locked' });
+  for (const [i, { owner, goal: g }] of copies.entries()) {
+    const actualValue = 5 + i;
+    const res = await call(owner, 'POST', '/achievements/upsert', { goalId: g._id, quarter: 'Q1', actualValue, status: 'on_track', notes: owner.first_name });
+    assert.equal(res.status, 200);
+    for (const copy of copies)
+      assert.equal((await Achievement.findOne({ goal_id: copy.goal._id, quarter: 'Q1' }))?.actual_value, actualValue);
+  }
+  for (const { owner, goal: g } of copies)
+    assert.equal((await Achievement.findOne({ goal_id: g._id, quarter: 'Q1' })).notes, owner.first_name);
+});
+
+test('the owner of a shared goal can change only its weightage, and cannot remove it', async () => {
+  const { cycle, copies } = await pushShared();
+  for (const { owner, sheet, goal: g } of copies) {
+    const save = (goals) => call(owner, 'POST', '/sheets/save', { sheetId: sheet._id, cycleId: cycle._id, goals });
+    assert.equal((await save([{ ...goal('Easier KPI', 60, { target: 1 }), _id: g._id }, goal('Own', 40)])).status, 200);
+    const saved = await Goal.findById(g._id);
+    assert.deepEqual([saved.title, saved.target, saved.weightage], ['Team KPI', 10, 60]);
+    assert.equal((await save([goal('Own', 100)])).status, 400);
+    assert.equal(await Goal.countDocuments({ sheet_id: sheet._id }), 2);
+  }
+});
+
+test('only one cycle is active after creating, editing or activating one', async () => {
+  const dates = {};
+  for (const p of ['phase1', 'q1', 'q2', 'q3', 'q4']) dates[`${p}_open`] = dates[`${p}_close`] = '2026-04-01';
+  const active = async () => (await Cycle.find({ is_active: true })).map((c) => c.name);
+  const create = async (name, is_active) => (await call(people.admin, 'POST', '/cycles', { name, is_active, ...dates })).body;
+
+  const a = await create('A', true);
+  const b = await create('B', true);
+  assert.deepEqual(await active(), ['B']);
+  await create('C', false);
+  assert.deepEqual(await active(), ['B']);
+  await call(people.admin, 'PATCH', `/cycles/${a._id}`, { is_active: true });
+  assert.deepEqual(await active(), ['A']);
+  await call(people.admin, 'PATCH', `/cycles/${b._id}/activate`, { active: true });
+  assert.deepEqual(await active(), ['B']);
 });

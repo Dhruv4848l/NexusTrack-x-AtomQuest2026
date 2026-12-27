@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { sheetsApi, achievementsApi, cyclesApi } from "@/lib/api";
+import { sheetsApi, achievementsApi, cyclesApi, fileUrl } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { PageHeader, NeuCard, StatusPill, ProgressBar } from "@/components/app/ui";
 import { useState } from "react";
@@ -102,7 +102,7 @@ function MyCheckins() {
       {q.data.goals.map((g) => {
         const a = q.data.ach.find((x) => x.goal_id === g._id && x.quarter === activeQ);
         return (
-          <CheckinRow key={g._id} goal={g} ach={a} quarter={activeQ} disabled={locked}
+          <CheckinRow key={`${g._id}-${activeQ}`} goal={g} ach={a} quarter={activeQ} disabled={locked}
             onSave={async (payload) => {
               try {
                 await achievementsApi.upsert({ goalId: g._id, quarter: activeQ, ...payload });
@@ -169,7 +169,7 @@ function CheckinRow({ goal, ach, disabled, onSave }: {
           <div>
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold mb-1">Proof of Work</div>
             {ach?.proof_url ? (
-              <a href={`http://localhost:5000${ach.proof_url}`} target="_blank" rel="noreferrer" className="text-sm font-semibold text-primary flex items-center gap-2 hover:underline">
+              <a href={fileUrl(ach.proof_url)} target="_blank" rel="noreferrer" className="text-sm font-semibold text-primary flex items-center gap-2 hover:underline">
                 <FileText className="w-4 h-4" /> {ach.proof_name || "View proof"}
               </a>
             ) : (

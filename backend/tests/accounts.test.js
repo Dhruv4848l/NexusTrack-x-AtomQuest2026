@@ -63,3 +63,14 @@ test('the wiping seed script recognises only local databases', () => {
   for (const uri of [undefined, 'mongodb+srv://u:p@c.example.net/x', 'mongodb://localhost,db.example.net/x', 'mongodb://localhost@db.example.net/x', 'mongodb://localhost.example.net/x'])
     assert.equal(isLocalDatabase(uri), false, String(uri));
 });
+
+test('a database admin manages roles but cannot give the admin role', async () => {
+  const dba = await makeUser('RoleDba', ['database_admin']);
+  const user = await makeUser('RoleUser', ['employee']);
+  const setRoles = (who, id, roles) => call(who, 'PATCH', `/users/${id}/roles`, { roles });
+  assert.equal((await setRoles(dba, dba._id, ['admin'])).status, 403);
+  assert.equal((await setRoles(dba, user._id, ['employee', 'admin'])).status, 403);
+  assert.equal((await call(dba, 'POST', '/users', details('newadmin@example.test', { roles: ['admin'] }))).status, 403);
+  assert.equal((await setRoles(dba, user._id, ['manager'])).status, 200);
+  assert.equal((await setRoles(people.admin, user._id, ['admin'])).status, 200);
+});

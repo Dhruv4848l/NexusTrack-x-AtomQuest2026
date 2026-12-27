@@ -113,3 +113,15 @@ test('the sheet list shows only sheets the user may open', async () => {
     for (const id of await listed(who))
       assert.equal((await call(who, 'GET', `/sheets/${id}`)).status, 200);
 });
+
+test('proof of the wrong type or size is refused with a 400', async () => {
+  const { goals } = await makeSheet(people.emp1, 'approved_locked');
+  const entry = await Achievement.create({ goal_id: goals[0]._id, quarter: 'Q1', status: 'completed' });
+  const before = uploadedFiles();
+  for (const [content, name] of [['x', 'program.exe'], ['x'.repeat(5 * 1024 * 1024 + 1), 'big.pdf']]) {
+    const f = new FormData();
+    f.append('file', new Blob([content]), name);
+    assert.equal((await call(people.emp1, 'POST', `/achievements/${entry._id}/proof`, f)).status, 400, name);
+  }
+  assert.deepEqual(uploadedFiles(), before);
+});

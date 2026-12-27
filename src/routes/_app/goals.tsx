@@ -15,6 +15,7 @@ export const Route = createFileRoute("/_app/goals")({
 
 type GoalRow = {
   _id?: string;
+  shared_parent_id?: string | null;
   thrust_area: string;
   title: string;
   description: string;
@@ -52,7 +53,7 @@ function GoalsPage() {
   useEffect(() => {
     if (sheetQ.data?.goals?.length) {
       setRows(sheetQ.data.goals.map((g) => ({
-        _id: g._id, thrust_area: g.thrust_area, title: g.title,
+        _id: g._id, shared_parent_id: g.shared_parent_id, thrust_area: g.thrust_area, title: g.title,
         description: g.description ?? "", uom_type: g.uom_type,
         target: g.target, target_date: g.target_date, weightage: Number(g.weightage),
       })));
