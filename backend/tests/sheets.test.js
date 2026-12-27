@@ -151,16 +151,18 @@ const pushShared = async () => {
   return { cycle, copies };
 };
 
-test('a check-in on any copy of a shared goal reaches the other copies', async () => {
+test('a check-in on any copy of a shared goal reaches the other copies, and each owner keeps their notes', async () => {
   const { cycle, copies } = await pushShared();
   await GoalSheet.updateMany({ cycle_id: cycle._id }, { status: 'approved_locked' });
   for (const [i, { owner, goal: g }] of copies.entries()) {
     const actualValue = 5 + i;
-    const res = await call(owner, 'POST', '/achievements/upsert', { goalId: g._id, quarter: 'Q1', actualValue, status: 'on_track' });
+    const res = await call(owner, 'POST', '/achievements/upsert', { goalId: g._id, quarter: 'Q1', actualValue, status: 'on_track', notes: owner.first_name });
     assert.equal(res.status, 200);
     for (const copy of copies)
       assert.equal((await Achievement.findOne({ goal_id: copy.goal._id, quarter: 'Q1' }))?.actual_value, actualValue);
   }
+  for (const { owner, goal: g } of copies)
+    assert.equal((await Achievement.findOne({ goal_id: g._id, quarter: 'Q1' })).notes, owner.first_name);
 });
 
 test('the owner of a shared goal can change only its weightage, and cannot remove it', async () => {

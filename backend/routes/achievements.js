@@ -152,7 +152,7 @@ router.post('/upsert', protect, async (req, res) => {
             actual_date: actualDate ?? null,
             status,
             computed_score: sibScore,
-            notes: `Synced from shared goal owner`,
+            $setOnInsert: { notes: 'Synced from shared goal owner' }, // never replaces the owner's own notes
           },
           { upsert: true, new: true, runValidators: true }
         );
